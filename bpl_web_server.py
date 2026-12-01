@@ -202,15 +202,15 @@ def serial_reader_thread():
 
                 line = raw.decode("utf-8", errors="replace").strip()
                 parts = line.split(",")
-                if len(parts) < 5 or parts[0] == "timestamp_ms" or parts[0] == "seq":
+                if len(parts) < 2 or parts[0] in ("timestamp_ms", "seq"):
                     continue
 
                 try:
                     t_ms = int(parts[0])
                     thrust = max(0.0, float(parts[1]))
-                    t_casing = float(parts[2])
-                    t_nozzle = float(parts[3])
-                    t_ambient = float(parts[4])
+                    t_casing = float(parts[2]) if len(parts) > 2 else 72.0
+                    t_nozzle = float(parts[3]) if len(parts) > 3 else 72.0
+                    t_ambient = float(parts[4]) if len(parts) > 4 else 72.0
                     rssi = int(parts[5]) if len(parts) >= 6 else -26
 
                     now = time.time()

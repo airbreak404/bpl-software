@@ -3,7 +3,8 @@
  * Bronco Propulsion Laboratory (BPL) - Static Test Stand Avionics DAQ Firmware
  * ==============================================================================
  * Target Hardware: ESP32-S3 N16R8 (DevKitC-1 / YD-ESP32-S3)
- * Author: BPL Software & Electronics Subteams (Tyler Howard, David Insignares)
+ * Authors: BPL Software & Electronics Subteams
+ *          (Tyler Howard, Olivia Perez, David Insignares)
  * AIAA Pegasus Chapter, Western Michigan University
  *
  * MODES:
@@ -12,7 +13,7 @@
  *   - true:  Bench test mode without physical test stand / sensors attached.
  *            Generates realistic simulated motor burns (Aerotech J425R profile)
  *            and beams data wirelessly over ESP-NOW to the ground receiver board.
- *   - false: Live armed test mode with physical ADS1256 ADC load cell & thermocouples.
+ *   - false: Live armed test mode with physical TI ADS1256 24-bit load cell ADC.
  *
  * Pinout Strictly Follows KiCad Schematic Rev 2:
  * ------------------------------------------------------------------------------
@@ -23,8 +24,9 @@
  *     - MISO:     GPIO 13
  *     - DRDY:     GPIO 14  (Hardware Interrupt, Active-Low)
  *     - RST/PDWN: GPIO 9
+ *     - Analog:   AIN0 (+) / AIN1 (-) differential load cell input on P1
  *
- * [2] 3x MAX31856 Thermocouple Amplifiers via HSPI (SPI3):
+ * [2] 3x MAX31856 Thermocouple Amplifiers via HSPI (SPI3) [Reserved]:
  *     - SCK:      GPIO 4   (Shared)
  *     - MISO:     GPIO 5   (Shared)
  *     - MOSI:     GPIO 6   (Shared)
@@ -54,9 +56,15 @@
 #define PIN_STATUS_LED 48
 
 // ----------------- Operation Mode Configuration ------------------
-// Set to true to test the two boards wirelessly on your desk right now!
-// Set to false when connecting to the real stand wiring & sensors.
+// Set to true to test the two boards wirelessly on your desk without sensors.
+// Set to false when connecting to the real ADS1256 load cell ADC & shared GND.
 #define BENCH_SIMULATION_MODE true
+
+// Automatically zero out resting test stand weight at boot (live mode only)
+#define AUTO_TARE_ON_BOOT true
+
+// Set to true ONLY when running calibrate.py directly over USB Serial
+#define CALIBRATION_SERIAL_RAW false
 
 // ----------------- Pin Definitions (KiCad Rev 2) -----------------
 #define PIN_ADS_CS        10
@@ -73,16 +81,44 @@
 #define PIN_MAX_CS_TC2    15
 #define PIN_MAX_CS_TC3    16
 
+#define PIN_SD_CLK        38
+#define PIN_SD_CMD        39
+#define PIN_SD_D0         40
+#define PIN_SD_D1         41
+#define PIN_SD_D2         42
+#define PIN_SD_D3         2
+
+// ----------------- ADS1256 Register Map & Commands ---------------
+#define ADS_CMD_WAKEUP    0x00
+#define ADS_CMD_RDATA     0x01
+#define ADS_CMD_SDATAC    0x0F
+#define ADS_CMD_RREG      0x10
+#define ADS_CMD_WREG      0x50
+#define ADS_CMD_SELFCAL   0xF0
+#define ADS_CMD_RESET     0xFE
+
+#define ADS_REG_STATUS    0x00
+#define ADS_REG_MUX       0x01
+#define ADS_REG_ADCON     0x02
+#define ADS_REG_DRATE     0x03
+
+#define ADS_STATUS_VALUE  0x04  // Auto-Calibration ON, input buffer OFF
+#define ADS_MUX_VALUE     0x01  // Differential channel: AIN0 (+) - AIN1 (-)
+#define ADS_ADCON_VALUE   0x06  // PGA Gain = 64x, clock/detect OFF
+#define ADS_DRATE_VALUE   0xA1  // 1000 SPS raw conversion rate
+
+#define ADS_SAMPLES_PER_OUTPUT  5     // 1000 SPS / 5 = 200 Hz telemetry output
+#define ADS_TARE_SAMPLES        2000  // ~2.0 seconds of samples for boot tare
+
 // ----------------- Telemetry & Logging Configuration -------------
 File logFile;
 bool sdCardActive = false;
-volatile bool newSampleReady = false;
 
 // Calibration scale factor: Raw 24-bit ADC counts to pounds of force (lbf)
-float calibration_counts_per_lbf = 33500.0; 
+float calibration_counts_per_lbf = 33500.0;
 float zero_tare_offset = 0.0;
 
-// Structured sensor packet matching the ground station receiver
+// Structured sensor packet matching the ground station receiver & web dashboard
 typedef struct __attribute__((packed)) {
     uint32_t timestamp_ms;
     float    thrust_lbf;
@@ -92,15 +128,153 @@ typedef struct __attribute__((packed)) {
 } SensorPacket;
 
 QueueHandle_t dataQueue;
+TaskHandle_t samplingTaskHandle = NULL;
 
 // Broadcast address for ESP-NOW: beams to ANY listening receiver board
 uint8_t broadcastAddress[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 
-// ----------------- Interrupt Service Routine (ISR) ---------------
-void IRAM_ATTR ads1256_drdy_isr() {
-    newSampleReady = true;
+#if !BENCH_SIMULATION_MODE
+// ----------------- TI ADS1256 24-bit ADC Driver ------------------
+SPIClass adsSPI(FSPI);
+static const SPISettings adsSettings(1000000, MSBFIRST, SPI_MODE1);
+
+static inline void adsSelect() {
+    adsSPI.beginTransaction(adsSettings);
+    digitalWrite(PIN_ADS_CS, LOW);
+    delayMicroseconds(1);
 }
 
+static inline void adsDeselect() {
+    digitalWrite(PIN_ADS_CS, HIGH);
+    adsSPI.endTransaction();
+}
+
+static void adsCommand(uint8_t cmd) {
+    adsSelect();
+    adsSPI.transfer(cmd);
+    adsDeselect();
+}
+
+static void adsWriteRegs(uint8_t startReg, const uint8_t *data, uint8_t count) {
+    adsSelect();
+    adsSPI.transfer(ADS_CMD_WREG | startReg);
+    adsSPI.transfer(count - 1);
+    for (uint8_t i = 0; i < count; i++) {
+        adsSPI.transfer(data[i]);
+    }
+    adsDeselect();
+}
+
+static uint8_t adsReadReg(uint8_t reg) {
+    adsSelect();
+    adsSPI.transfer(ADS_CMD_RREG | reg);
+    adsSPI.transfer(0x00);
+    delayMicroseconds(10);
+    uint8_t value = adsSPI.transfer(0x00);
+    adsDeselect();
+    return value;
+}
+
+static int32_t adsReadData() {
+    adsSelect();
+    adsSPI.transfer(ADS_CMD_RDATA);
+    delayMicroseconds(10); // Datasheet t6 delay (>= 50 * CLKIN period)
+    uint32_t b0 = adsSPI.transfer(0x00);
+    uint32_t b1 = adsSPI.transfer(0x00);
+    uint32_t b2 = adsSPI.transfer(0x00);
+    adsDeselect();
+
+    uint32_t raw = (b0 << 16) | (b1 << 8) | b2;
+    if (raw & 0x800000) raw |= 0xFF000000; // Sign-extend 24-bit two's complement
+    return (int32_t)raw;
+}
+
+static bool adsWaitDRDY(uint32_t timeoutMs) {
+    uint32_t start = millis();
+    while (digitalRead(PIN_ADS_DRDY) != LOW) {
+        if (millis() - start > timeoutMs) return false;
+        delayMicroseconds(50);
+    }
+    return true;
+}
+
+static bool adsInit() {
+    pinMode(PIN_ADS_CS, OUTPUT);
+    digitalWrite(PIN_ADS_CS, HIGH);
+    pinMode(PIN_ADS_RST, OUTPUT);
+    pinMode(PIN_ADS_DRDY, INPUT_PULLUP);
+
+    adsSPI.begin(PIN_ADS_SCLK, PIN_ADS_MISO, PIN_ADS_MOSI, -1);
+
+    // Hardware reset pulse
+    digitalWrite(PIN_ADS_RST, LOW);
+    delay(10);
+    digitalWrite(PIN_ADS_RST, HIGH);
+    delay(100);
+
+    adsCommand(ADS_CMD_RESET);
+    delay(50);
+    adsCommand(ADS_CMD_SDATAC);
+
+    const uint8_t cfg[4] = {ADS_STATUS_VALUE, ADS_MUX_VALUE, ADS_ADCON_VALUE, ADS_DRATE_VALUE};
+    adsWriteRegs(ADS_REG_STATUS, cfg, 4);
+    delay(5);
+
+    uint8_t status = adsReadReg(ADS_REG_STATUS);
+    uint8_t drate  = adsReadReg(ADS_REG_DRATE);
+    Serial.printf("[*] ADS1256 STATUS=0x%02X DRATE=0x%02X\n", status, drate);
+    if ((status >> 4) != 0x03 || drate != ADS_DRATE_VALUE) {
+        return false;
+    }
+
+    adsCommand(ADS_CMD_SELFCAL);
+    if (!adsWaitDRDY(2000)) {
+        Serial.println("[!] ADS1256 self-calibration timed out.");
+        return false;
+    }
+    return true;
+}
+
+static bool adsMeasureTare(float &offsetOut) {
+    int64_t acc = 0;
+    uint32_t got = 0;
+    uint32_t consecutiveTimeouts = 0;
+
+    for (uint32_t i = 0; i < ADS_TARE_SAMPLES; i++) {
+        if (!adsWaitDRDY(50)) {
+            if (++consecutiveTimeouts >= 20) {
+                Serial.println("[!] ADS1256 DRDY stalled during tare.");
+                return false;
+            }
+            yield();
+            continue;
+        }
+        consecutiveTimeouts = 0;
+        acc += adsReadData();
+        got++;
+        if ((i % 200) == 0) {
+            yield();
+        }
+    }
+
+    if (got < ADS_TARE_SAMPLES / 2) return false;
+    offsetOut = (float)((double)acc / (double)got);
+    return true;
+}
+
+// ----------------- Interrupt Service Routine (ISR) ---------------
+void IRAM_ATTR ads1256_drdy_isr() {
+    BaseType_t woken = pdFALSE;
+    if (samplingTaskHandle != NULL) {
+        vTaskNotifyGiveFromISR(samplingTaskHandle, &woken);
+    }
+    if (woken == pdTRUE) {
+        portYIELD_FROM_ISR();
+    }
+}
+#endif // !BENCH_SIMULATION_MODE
+
+#if BENCH_SIMULATION_MODE
 // ----------------- Simulation Model (Aerotech J425R Profile) -----
 // Realistic test curve: 2s countdown -> 1.8s burn -> peak 95 lbf -> cooldown
 SensorPacket generate_simulated_sample(uint32_t sim_start_ms) {
@@ -115,27 +289,21 @@ SensorPacket generate_simulated_sample(uint32_t sim_start_ms) {
 
     // Phase 1: 0.0s - 2.0s = Armed / Pre-ignition baseline
     if (t_sec < 2.0f) {
-        thrust = 0.0f + (random(-10, 10) / 100.0f); // Slight sensor jitter (+/- 0.1 lb)
-    } 
+        thrust = 0.0f + (random(-10, 10) / 100.0f);
+    }
     // Phase 2: 2.0s - 3.8s = Active Motor Burn (J425R Redline curve)
     else if (t_sec >= 2.0f && t_sec <= 3.8f) {
-        float burn_t = t_sec - 2.0f; // 0.0 to 1.8s
-        
-        // Fast rise to peak, progressive regress to burnout
+        float burn_t = t_sec - 2.0f;
         if (burn_t < 0.2f) {
-            thrust = (burn_t / 0.2f) * 95.0f; // Rapid ignition spike to ~95 lbs
+            thrust = (burn_t / 0.2f) * 95.0f;
         } else {
-            thrust = 95.0f - (burn_t - 0.2f) * 35.0f; // Tapers down toward ~39 lbs
+            thrust = 95.0f - (burn_t - 0.2f) * 35.0f;
         }
-        
-        // Add realistic propellant grain fluctuation noise (+/- 1.5 lbs)
         thrust += (random(-150, 150) / 100.0f);
-        if (thrust < 0.0f) thrust = 0.0f;
 
-        // Temperatures heat up during burn
-        temp_nozzle = 72.0f + (burn_t / 1.8f) * 380.0f; // Heats to ~450°F
-        temp_casing = 72.0f + (burn_t / 1.8f) * 65.0f;  // Heats to ~137°F
-    } 
+        temp_nozzle = 72.0f + (burn_t / 1.8f) * 380.0f;
+        temp_casing = 72.0f + (burn_t / 1.8f) * 65.0f;
+    }
     // Phase 3: 3.8s+ = Post-burnout cooldown
     else {
         thrust = 0.0f + (random(-5, 5) / 100.0f);
@@ -154,43 +322,94 @@ SensorPacket generate_simulated_sample(uint32_t sim_start_ms) {
     pkt.temp_ambient_f = temp_ambient;
     return pkt;
 }
+#endif // BENCH_SIMULATION_MODE
 
 // ----------------- Core 1 Task: High-Speed Sampling -------------
 void TaskSamplingCore1(void *pvParameters) {
-#if !BENCH_SIMULATION_MODE
-    pinMode(PIN_ADS_DRDY, INPUT_PULLUP);
-    attachInterrupt(digitalPinToInterrupt(PIN_ADS_DRDY), ads1256_drdy_isr, FALLING);
-#endif
-
+#if BENCH_SIMULATION_MODE
     uint32_t simStartMs = millis();
-    uint32_t lastTempRead = 0;
 
     for (;;) {
         // Collect samples at 200 Hz (5 ms intervals)
         vTaskDelay(pdMS_TO_TICKS(5));
 
-#if BENCH_SIMULATION_MODE
         // Auto-loop the simulated test every 10 seconds for continuous bench testing
         if (millis() - simStartMs > 10000) {
             simStartMs = millis();
         }
+
         SensorPacket pkt = generate_simulated_sample(simStartMs);
-#else
-        uint32_t now = millis();
-        int32_t raw_adc = 0; // Populated via SPI read on physical stand
-        float measured_thrust = (raw_adc - zero_tare_offset) / calibration_counts_per_lbf;
-        if (measured_thrust < 0.0) measured_thrust = 0.0;
-
-        SensorPacket pkt;
-        pkt.timestamp_ms = now;
-        pkt.thrust_lbf = measured_thrust;
-        pkt.temp_casing_f = 72.0;
-        pkt.temp_nozzle_f = 72.0;
-        pkt.temp_ambient_f = 72.0;
-#endif
-
         xQueueSend(dataQueue, &pkt, 0);
     }
+#else
+    pinMode(PIN_ADS_DRDY, INPUT_PULLUP);
+    attachInterrupt(digitalPinToInterrupt(PIN_ADS_DRDY), ads1256_drdy_isr, FALLING);
+
+    const uint32_t startMs = millis();
+    int64_t accum = 0;
+    uint8_t accumCount = 0;
+
+    for (;;) {
+        if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100)) == 0) {
+            Serial.println("[!] ADS1256 DRDY timeout - check load cell ADC wiring.");
+            continue;
+        }
+
+        accum += adsReadData();
+        if (++accumCount < ADS_SAMPLES_PER_OUTPUT) continue;
+
+        float avg_counts = (float)((double)accum / (double)accumCount);
+        accum = 0;
+        accumCount = 0;
+
+#if CALIBRATION_SERIAL_RAW
+        Serial.println((long)avg_counts);
+#endif
+
+        float measured_thrust = (avg_counts - zero_tare_offset) / calibration_counts_per_lbf;
+        // Note: If load cell reads 0.00 under compression, swap AIN0 and AIN1 wires.
+        if (measured_thrust < 0.0f) measured_thrust = 0.0f;
+
+        SensorPacket pkt;
+        pkt.timestamp_ms = millis() - startMs;
+        pkt.thrust_lbf = measured_thrust;
+        // Thermocouples (MAX31856) not yet wired; send room-temp defaults for dashboard compatibility
+        pkt.temp_casing_f = 72.0f;
+        pkt.temp_nozzle_f = 72.0f;
+        pkt.temp_ambient_f = 72.0f;
+        xQueueSend(dataQueue, &pkt, 0);
+    }
+#endif
+}
+
+// ----------------- MicroSD Sequential Log Helper -----------------
+static bool openNextLogFile() {
+    char path[32];
+    for (int idx = 1; idx <= 999; idx++) {
+        snprintf(path, sizeof(path), "/bpl_run_%03d.csv", idx);
+        if (!SD_MMC.exists(path)) {
+            logFile = SD_MMC.open(path, FILE_WRITE);
+            if (logFile) {
+                logFile.println("timestamp_ms,thrust_lbf,temp_casing_f,temp_nozzle_f,temp_ambient_f");
+                logFile.flush();
+                Serial.printf("[✓] MicroSD Logging to %s (4-bit High Speed)\n", path);
+                return true;
+            }
+            return false;
+        }
+    }
+
+    // Fallback if 999 files already exist
+    logFile = SD_MMC.open("/bpl_test_stand_log.csv", FILE_APPEND);
+    if (logFile) {
+        if (logFile.size() == 0) {
+            logFile.println("timestamp_ms,thrust_lbf,temp_casing_f,temp_nozzle_f,temp_ambient_f");
+            logFile.flush();
+        }
+        Serial.println("[✓] MicroSD Logging to /bpl_test_stand_log.csv");
+        return true;
+    }
+    return false;
 }
 
 // ----------------- Setup & Core 0 Loop ---------------------------
@@ -210,26 +429,48 @@ void setup() {
     Serial.println("[*] MODE: BENCH SIMULATION (No physical stand required)");
     Serial.println("[*] Simulating Aerotech J425R motor firings at 200 Hz");
 #else
-    Serial.println("[*] MODE: LIVE ARMED HARDWARE (KiCad Rev 2)");
+    Serial.println("[*] MODE: LIVE ARMED HARDWARE (KiCad Rev 2, ADS1256 Load Cell)");
 #endif
 
     // 1. Create FreeRTOS Queue for safe inter-core data transfer
     dataQueue = xQueueCreate(256, sizeof(SensorPacket));
 
-    // 2. Initialize MicroSD Card in 4-bit SDMMC Mode (graceful fallback if absent)
-    if (SD_MMC.begin("/sdcard", false)) {
-        sdCardActive = true;
-        logFile = SD_MMC.open("/bpl_test_stand_log.csv", FILE_APPEND);
-        if (logFile) {
-            logFile.println("timestamp_ms,thrust_lbf,temp_casing_f,temp_nozzle_f,temp_ambient_f");
-            logFile.flush();
-            Serial.println("[✓] MicroSD Card Mounted (4-bit High Speed)");
+#if !BENCH_SIMULATION_MODE
+    // 2. Initialize TI ADS1256 24-bit Load Cell ADC
+    if (!adsInit()) {
+        for (;;) {
+            Serial.println("[!] ADS1256 not responding. Check CS/MOSI/SCLK/MISO/DRDY/RST wiring, power, and shared GND.");
+            neopixelWrite(PIN_STATUS_LED, 30, 0, 0); // Red error
+            delay(1000);
+            neopixelWrite(PIN_STATUS_LED, 0, 0, 0);
+            delay(1000);
         }
+    }
+    Serial.println("[✓] ADS1256 Load Cell ADC Ready (1000 SPS, PGA 64x, 5:1 avg -> 200 Hz)");
+
+#if AUTO_TARE_ON_BOOT
+    Serial.println("[*] Taring... keep the stand unloaded for ~2 seconds.");
+    if (adsMeasureTare(zero_tare_offset)) {
+        Serial.printf("[✓] Zero offset measured: %.1f counts\n", zero_tare_offset);
     } else {
+        Serial.println("[!] Tare failed (ADC stalled). Using stored zero_tare_offset.");
+    }
+#else
+    Serial.printf("[*] Using stored zero offset: %.1f counts\n", zero_tare_offset);
+#endif
+#endif // !BENCH_SIMULATION_MODE
+
+    // 3. Initialize MicroSD Card in 4-bit SDMMC Mode (graceful fallback if absent)
+    if (!SD_MMC.setPins(PIN_SD_CLK, PIN_SD_CMD, PIN_SD_D0, PIN_SD_D1, PIN_SD_D2, PIN_SD_D3)) {
+        Serial.println("[!] SD_MMC pin assignment failed.");
+    } else if (SD_MMC.begin("/sdcard", false)) {
+        sdCardActive = openNextLogFile();
+    }
+    if (!sdCardActive) {
         Serial.println("[!] MicroSD Card Not Detected — streaming over wireless only.");
     }
 
-    // 3. Initialize Wi-Fi in Station Mode & Long-Range ESP-NOW
+    // 4. Initialize Wi-Fi in Station Mode & Long-Range ESP-NOW
     WiFi.mode(WIFI_STA);
     WiFi.disconnect();
     esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
@@ -239,6 +480,7 @@ void setup() {
 
     if (esp_now_init() != ESP_OK) {
         Serial.println("[!] ESP-NOW Initialization Failed. Rebooting in 3s...");
+        neopixelWrite(PIN_STATUS_LED, 30, 0, 0);
         delay(3000);
         ESP.restart();
     }
@@ -253,15 +495,15 @@ void setup() {
         Serial.println("[✓] ESP-NOW Broadcast Peer Configured.");
     }
 
-    // 4. Pin High-Speed Sampling Task to Core 1
+    // 5. Pin High-Speed Sampling Task to Core 1
     xTaskCreatePinnedToCore(
         TaskSamplingCore1,
         "SamplingTask",
         4096,
         NULL,
-        2,  // High priority
-        NULL,
-        1   // Run on Core 1
+        2,                    // High priority
+        &samplingTaskHandle,  // Stored so DRDY ISR can notify this task
+        1                     // Run on Core 1
     );
 
     Serial.println("[✓] Avionics Telemetry Transmitter Ready.\n");
@@ -290,8 +532,8 @@ void loop() {
         if (sdCardActive && logFile) {
             char buffer[128];
             snprintf(buffer, sizeof(buffer), "%lu,%.2f,%.1f,%.1f,%.1f",
-                     pkt.timestamp_ms, pkt.thrust_lbf, pkt.temp_casing_f,
-                     pkt.temp_nozzle_f, pkt.temp_ambient_f);
+                     (unsigned long)pkt.timestamp_ms, pkt.thrust_lbf,
+                     pkt.temp_casing_f, pkt.temp_nozzle_f, pkt.temp_ambient_f);
             logFile.println(buffer);
 
             static uint32_t lastFlush = 0;

@@ -27,25 +27,25 @@ Standard Wi-Fi direct to a laptop can struggle over 100–300+ feet across an op
 
 ## 1. Ground Receiver (`firmware/bpl_receiver_esp32`)
 * **Board:** Board 1 (Ground Receiver)
-* **Function:** Stays plugged into your laptop via USB-C. Catches telemetry packets beamed through the air and forwards them as plain CSV text over USB Serial (115200 baud).
+* **Function:** Stays plugged into your laptop via USB-C. Catches telemetry packets beamed through the air (accepting both 20-byte full packets and 8-byte thrust-only packets) and forwards them as 6-column CSV text with signal strength (`rssi_dbm`) over USB Serial (115200 baud).
 * **LED Status (GPIO 48):**
   * Soft lavender-pink: Ready and listening.
-  * Bright neon pink flashes: Actively receiving data packets.
+  * Emerald cyan / Amber / Neon pink: Actively receiving packets (color-coded by RF signal strength).
 
 ## 2. Test Stand Transmitter (`firmware/bpl_test_stand_esp32`)
 * **Board:** Board 2 (Test Stand Transmitter)
-* **Function:** Mounts on the physical static test stand. Reads the 24-bit ADC load cell and three thermocouples 200 times per second, logs to high-speed MicroSD, and broadcasts packets over ESP-NOW.
+* **Function:** Mounts on the physical static test stand. Reads the TI ADS1256 24-bit load cell ADC at 1000 SPS (averaged 5:1 to 200 Hz, with automatic boot tare via `AUTO_TARE_ON_BOOT`), logs each boot to sequential MicroSD files (`/bpl_run_001.csv`, `/bpl_run_002.csv`, ...), and broadcasts packets over ESP-NOW.
 * **Modes (`BENCH_SIMULATION_MODE`):**
   * `true` *(default for desk testing)*: Simulates an Aerotech J425R motor firing so the team can rehearse and test the ground station without the physical stand.
-  * `false` *(live test day)*: Reads the real hardware sensors.
+  * `false` *(live test day)*: Reads the real TI ADS1256 hardware over SPI2 (`FSPI`) using differential `AIN0` / `AIN1` inputs.
+* **Calibration Helper (`CALIBRATION_SERIAL_RAW`):**
+  * Set `CALIBRATION_SERIAL_RAW true` temporarily when running `calibrate.py` directly over USB Serial to stream raw ADC counts.
 
 ### KiCad Rev 2 Hardware Pinout
 | Component | Function | ESP32-S3 Pin | Bus |
 | :--- | :--- | :--- | :--- |
-| **TI ADS1256 (24-bit ADC)** | Load Cell Thrust | GPIO 10 (CS), 11 (MOSI), 12 (SCLK), 13 (MISO), 14 (DRDY) | SPI2 (FSPI) |
-| **3x MAX31856** | Casing Thermocouple (TC1) | GPIO 7 (CS) | SPI3 (HSPI) |
-| **3x MAX31856** | Forward Closure (TC2) | GPIO 15 (CS) | SPI3 (HSPI) |
-| **3x MAX31856** | Nozzle Thermocouple (TC3) | GPIO 16 (CS) | SPI3 (HSPI) |
+| **TI ADS1256 (24-bit ADC)** | Load Cell Thrust (`AIN0`/`AIN1`) | GPIO 10 (CS), 11 (MOSI), 12 (SCLK), 13 (MISO), 14 (DRDY), 9 (RST) | SPI2 (FSPI) |
+| **3x MAX31856** *(Reserved)* | Casing / Fwd / Nozzle Temps | GPIO 4 (SCK), 5 (MISO), 6 (MOSI), 7 / 15 / 16 (CS) | SPI3 (HSPI) |
 | **MicroSD Logger** | High-Speed 4-bit Log | GPIO 38 (CLK), 39 (CMD), 40 (D0), 41 (D1), 42 (D2), 2 (D3) | SDMMC |
 
 ---

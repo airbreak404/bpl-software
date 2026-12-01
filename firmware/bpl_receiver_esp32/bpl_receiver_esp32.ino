@@ -10,9 +10,10 @@
  * Plugs directly into the Ground Station laptop via USB-C.
  * Listens for low-latency, long-range ESP-NOW telemetry packets beamed from
  * the static test stand transmitter board.
- * 
- * When a packet arrives, it formats it as CSV and prints it to the USB
- * Serial port at 115200 baud for ground_station.py and Serial Studio.
+ *
+ * Accepts both the full 20-byte SensorPacket (thrust + thermocouples) and the
+ * 8-byte thrust-only packet, always printing 6-column CSV with RSSI over USB
+ * Serial at 115200 baud for bpl_web_server.py, ground_station.py, and Serial Studio.
  * ==============================================================================
  */
 
@@ -33,6 +34,13 @@ typedef struct __attribute__((packed)) {
     float    temp_ambient_f;
 } SensorPacket;
 
+// Backward-compatible thrust-only packet (if stand runs 8-byte firmware)
+typedef struct __attribute__((packed)) {
+    uint32_t timestamp_ms;
+    float    thrust_lbf;
+} LegacyThrustPacket;
+
+portMUX_TYPE rxMux = portMUX_INITIALIZER_UNLOCKED;
 volatile uint32_t packetsReceived = 0;
 volatile bool newPacketFlag = false;
 volatile int8_t latestRSSI = 0;
@@ -41,24 +49,35 @@ SensorPacket latestPacket;
 // ESP-NOW Receive Callback (ESP-IDF 5.x / Arduino ESP32 core 3.x compatible)
 #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
 void onDataRecv(const esp_now_recv_info_t *recv_info, const uint8_t *data, int len) {
-    if (len == sizeof(SensorPacket)) {
-        memcpy(&latestPacket, data, sizeof(SensorPacket));
-        if (recv_info && recv_info->rx_ctrl) {
-            latestRSSI = recv_info->rx_ctrl->rssi;
-        }
-        packetsReceived++;
-        newPacketFlag = true;
-    }
-}
 #else
 void onDataRecv(const uint8_t *mac_addr, const uint8_t *data, int len) {
-    if (len == sizeof(SensorPacket)) {
-        memcpy(&latestPacket, data, sizeof(SensorPacket));
-        packetsReceived++;
-        newPacketFlag = true;
-    }
-}
 #endif
+    SensorPacket incoming;
+    if (len == sizeof(SensorPacket)) {
+        memcpy(&incoming, data, sizeof(SensorPacket));
+    } else if (len == sizeof(LegacyThrustPacket)) {
+        LegacyThrustPacket legacy;
+        memcpy(&legacy, data, sizeof(LegacyThrustPacket));
+        incoming.timestamp_ms = legacy.timestamp_ms;
+        incoming.thrust_lbf = legacy.thrust_lbf;
+        incoming.temp_casing_f = 72.0f;
+        incoming.temp_nozzle_f = 72.0f;
+        incoming.temp_ambient_f = 72.0f;
+    } else {
+        return;
+    }
+
+    portENTER_CRITICAL_ISR(&rxMux);
+    memcpy(&latestPacket, &incoming, sizeof(SensorPacket));
+#if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
+    if (recv_info && recv_info->rx_ctrl) {
+        latestRSSI = recv_info->rx_ctrl->rssi;
+    }
+#endif
+    packetsReceived++;
+    newPacketFlag = true;
+    portEXIT_CRITICAL_ISR(&rxMux);
+}
 
 void setup() {
     Serial.begin(115200);
@@ -76,7 +95,7 @@ void setup() {
     WiFi.mode(WIFI_STA);
     WiFi.disconnect();
 
-    // Optional: Set Long Range (LR) mode for maximum open-field distance
+    // Long Range (LR) mode for maximum open-field distance
     esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
 
     Serial.print("[✓] Receiver MAC Address: ");
@@ -95,34 +114,41 @@ void setup() {
     Serial.println("[✓] ESP-NOW Receiver Online.");
     Serial.println("[✓] Listening for Stand Telemetry Packets...\n");
     Serial.println("timestamp_ms,thrust_lbf,temp_casing_f,temp_nozzle_f,temp_ambient_f,rssi_dbm");
-    
+
     // Soft lavender-pink while ready and listening
     neopixelWrite(PIN_STATUS_LED, 12, 2, 10);
 }
 
 void loop() {
     if (newPacketFlag) {
+        SensorPacket pkt;
+        int8_t rssi;
+
+        portENTER_CRITICAL(&rxMux);
         newPacketFlag = false;
+        memcpy(&pkt, &latestPacket, sizeof(SensorPacket));
+        rssi = latestRSSI;
+        portEXIT_CRITICAL(&rxMux);
 
         // Print raw CSV row with RSSI over USB Serial to laptop
         char buffer[140];
         snprintf(buffer, sizeof(buffer), "%lu,%.2f,%.1f,%.1f,%.1f,%d",
-                 latestPacket.timestamp_ms,
-                 latestPacket.thrust_lbf,
-                 latestPacket.temp_casing_f,
-                 latestPacket.temp_nozzle_f,
-                 latestPacket.temp_ambient_f,
-                 latestRSSI);
+                 (unsigned long)pkt.timestamp_ms,
+                 pkt.thrust_lbf,
+                 pkt.temp_casing_f,
+                 pkt.temp_nozzle_f,
+                 pkt.temp_ambient_f,
+                 rssi);
 
         Serial.println(buffer);
-        
-        // Color-code LED: Green/Cyan = Strong, Amber = Fair, Neon Pink/Red = Fringe
-        if (latestRSSI >= -65) {
+
+        // Color-code LED: Green/Cyan = Strong, Amber = Fair, Neon Pink = Fringe
+        if (rssi >= -65) {
             neopixelWrite(PIN_STATUS_LED, 0, 30, 15); // Emerald cyan
-        } else if (latestRSSI >= -80) {
-            neopixelWrite(PIN_STATUS_LED, 25, 15, 0);  // Amber
+        } else if (rssi >= -80) {
+            neopixelWrite(PIN_STATUS_LED, 25, 15, 0); // Amber
         } else {
-            neopixelWrite(PIN_STATUS_LED, 35, 2, 25);  // Neon pink
+            neopixelWrite(PIN_STATUS_LED, 35, 2, 25); // Neon pink
         }
     }
 
