@@ -140,6 +140,7 @@ uint8_t broadcastAddress[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 SPIClass adsSPI(FSPI);
 static const SPISettings adsSettings(1000000, MSBFIRST, SPI_MODE1);
 
+// Pull CS low to talk to the ADC chip, high when finished
 static inline void adsSelect() {
     adsSPI.beginTransaction(adsSettings);
     digitalWrite(PIN_ADS_CS, LOW);
@@ -151,12 +152,14 @@ static inline void adsDeselect() {
     adsSPI.endTransaction();
 }
 
+// Send a single 1-byte control command (reset, self-cal, etc.)
 static void adsCommand(uint8_t cmd) {
     adsSelect();
     adsSPI.transfer(cmd);
     adsDeselect();
 }
 
+// Write one or more setup registers starting at startReg
 static void adsWriteRegs(uint8_t startReg, const uint8_t *data, uint8_t count) {
     adsSelect();
     adsSPI.transfer(ADS_CMD_WREG | startReg);
@@ -167,6 +170,7 @@ static void adsWriteRegs(uint8_t startReg, const uint8_t *data, uint8_t count) {
     adsDeselect();
 }
 
+// Read back a single setup register to verify the chip is responding
 static uint8_t adsReadReg(uint8_t reg) {
     adsSelect();
     adsSPI.transfer(ADS_CMD_RREG | reg);
@@ -177,6 +181,7 @@ static uint8_t adsReadReg(uint8_t reg) {
     return value;
 }
 
+// Read one 24-bit load cell sample and convert it to a signed 32-bit integer
 static int32_t adsReadData() {
     adsSelect();
     adsSPI.transfer(ADS_CMD_RDATA);
@@ -191,6 +196,7 @@ static int32_t adsReadData() {
     return (int32_t)raw;
 }
 
+// Wait for the ADC's DRDY pin to drop low (meaning a new reading is ready)
 static bool adsWaitDRDY(uint32_t timeoutMs) {
     uint32_t start = millis();
     while (digitalRead(PIN_ADS_DRDY) != LOW) {
@@ -200,6 +206,7 @@ static bool adsWaitDRDY(uint32_t timeoutMs) {
     return true;
 }
 
+// Reset, configure (AIN0/AIN1, 64x gain, 1000 SPS), and self-calibrate the ADC
 static bool adsInit() {
     pinMode(PIN_ADS_CS, OUTPUT);
     digitalWrite(PIN_ADS_CS, HIGH);
@@ -216,12 +223,13 @@ static bool adsInit() {
 
     adsCommand(ADS_CMD_RESET);
     delay(50);
-    adsCommand(ADS_CMD_SDATAC);
+    adsCommand(ADS_CMD_SDATAC); // Stop continuous stream so we can read on demand
 
     const uint8_t cfg[4] = {ADS_STATUS_VALUE, ADS_MUX_VALUE, ADS_ADCON_VALUE, ADS_DRATE_VALUE};
     adsWriteRegs(ADS_REG_STATUS, cfg, 4);
     delay(5);
 
+    // Confirm chip ID == 3 and data rate register stuck
     uint8_t status = adsReadReg(ADS_REG_STATUS);
     uint8_t drate  = adsReadReg(ADS_REG_DRATE);
     Serial.printf("[*] ADS1256 STATUS=0x%02X DRATE=0x%02X\n", status, drate);
@@ -237,6 +245,7 @@ static bool adsInit() {
     return true;
 }
 
+// Average 2,000 resting samples (~2 sec) at boot to zero out stand weight
 static bool adsMeasureTare(float &offsetOut) {
     int64_t acc = 0;
     uint32_t got = 0;
@@ -244,6 +253,7 @@ static bool adsMeasureTare(float &offsetOut) {
 
     for (uint32_t i = 0; i < ADS_TARE_SAMPLES; i++) {
         if (!adsWaitDRDY(50)) {
+            // Bail early if ADC stops pulsing instead of hanging the whole boot
             if (++consecutiveTimeouts >= 20) {
                 Serial.println("[!] ADS1256 DRDY stalled during tare.");
                 return false;
@@ -264,7 +274,7 @@ static bool adsMeasureTare(float &offsetOut) {
     return true;
 }
 
-// ----------------- Interrupt Service Routine (ISR) ---------------
+// Hardware interrupt: wakes up the Core 1 sampling task the instant DRDY drops low
 void IRAM_ATTR ads1256_drdy_isr() {
     BaseType_t woken = pdFALSE;
     if (samplingTaskHandle != NULL) {
@@ -352,6 +362,7 @@ void TaskSamplingCore1(void *pvParameters) {
     uint8_t accumCount = 0;
 
     for (;;) {
+        // Sleep until the ADC says a new sample is ready (or flag fault after 100 ms)
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100)) == 0) {
             sensorFault = true;
             Serial.println("[!] ADS1256 DRDY timeout - check load cell ADC wiring.");
@@ -359,6 +370,7 @@ void TaskSamplingCore1(void *pvParameters) {
         }
         sensorFault = false;
 
+        // Average 5 raw 1000 Hz samples into one clean 200 Hz reading to cut noise
         accum += adsReadData();
         if (++accumCount < ADS_SAMPLES_PER_OUTPUT) continue;
 
@@ -370,6 +382,7 @@ void TaskSamplingCore1(void *pvParameters) {
         Serial.println((long)avg_counts);
 #endif
 
+        // Convert raw ADC counts to pounds using our calibrated scale factor
         float measured_thrust = (avg_counts - zero_tare_offset) / calibration_counts_per_lbf;
         // Note: If load cell reads 0.00 under compression, swap AIN0 and AIN1 wires.
         if (measured_thrust < 0.0f) measured_thrust = 0.0f;
@@ -386,7 +399,7 @@ void TaskSamplingCore1(void *pvParameters) {
 #endif
 }
 
-// ----------------- MicroSD Sequential Log Helper -----------------
+// Open a fresh numbered CSV on each boot (/bpl_run_001.csv, etc.) so tests don't overwrite each other
 static bool openNextLogFile() {
     char path[32];
     for (int idx = 1; idx <= 999; idx++) {

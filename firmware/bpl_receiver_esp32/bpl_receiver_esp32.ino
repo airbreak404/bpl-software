@@ -56,6 +56,7 @@ void onDataRecv(const uint8_t *mac_addr, const uint8_t *data, int len) {
     if (len == sizeof(SensorPacket)) {
         memcpy(&incoming, data, sizeof(SensorPacket));
     } else if (len == sizeof(LegacyThrustPacket)) {
+        // Older 8-byte thrust-only firmware: fill placeholder room temps for dashboard compatibility
         LegacyThrustPacket legacy;
         memcpy(&legacy, data, sizeof(LegacyThrustPacket));
         incoming.timestamp_ms = legacy.timestamp_ms;
@@ -67,6 +68,7 @@ void onDataRecv(const uint8_t *mac_addr, const uint8_t *data, int len) {
         return;
     }
 
+    // Lock briefly so the main loop never reads a half-copied packet
     portENTER_CRITICAL_ISR(&rxMux);
     memcpy(&latestPacket, &incoming, sizeof(SensorPacket));
 #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
