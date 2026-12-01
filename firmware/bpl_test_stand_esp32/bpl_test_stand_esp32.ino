@@ -45,6 +45,7 @@
  */
 
 #include <Arduino.h>
+#include <math.h>
 #include <SPI.h>
 #include <FS.h>
 #include <SD_MMC.h>
@@ -129,6 +130,7 @@ typedef struct __attribute__((packed)) {
 
 QueueHandle_t dataQueue;
 TaskHandle_t samplingTaskHandle = NULL;
+volatile bool sensorFault = false;
 
 // Broadcast address for ESP-NOW: beams to ANY listening receiver board
 uint8_t broadcastAddress[] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
@@ -351,9 +353,11 @@ void TaskSamplingCore1(void *pvParameters) {
 
     for (;;) {
         if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100)) == 0) {
+            sensorFault = true;
             Serial.println("[!] ADS1256 DRDY timeout - check load cell ADC wiring.");
             continue;
         }
+        sensorFault = false;
 
         accum += adsReadData();
         if (++accumCount < ADS_SAMPLES_PER_OUTPUT) continue;
@@ -427,31 +431,34 @@ void setup() {
 
 #if BENCH_SIMULATION_MODE
     Serial.println("[*] MODE: BENCH SIMULATION (No physical stand required)");
-    Serial.println("[*] Simulating Aerotech J425R motor firings at 200 Hz");
+    Serial.println("[*] Simulating Aerotech J425R motor firings at 200 Hz (Blue LED = Sim)");
 #else
     Serial.println("[*] MODE: LIVE ARMED HARDWARE (KiCad Rev 2, ADS1256 Load Cell)");
+    Serial.println("[!] SAFETY: Thermocouples not wired (temps fixed at 72.0 F).");
+    Serial.println("[!]         Do NOT use screen temperature to judge safe stand approach!");
 #endif
 
     // 1. Create FreeRTOS Queue for safe inter-core data transfer
     dataQueue = xQueueCreate(256, sizeof(SensorPacket));
 
 #if !BENCH_SIMULATION_MODE
-    // 2. Initialize TI ADS1256 24-bit Load Cell ADC
-    if (!adsInit()) {
-        for (;;) {
-            Serial.println("[!] ADS1256 not responding. Check CS/MOSI/SCLK/MISO/DRDY/RST wiring, power, and shared GND.");
-            neopixelWrite(PIN_STATUS_LED, 30, 0, 0); // Red error
-            delay(1000);
-            neopixelWrite(PIN_STATUS_LED, 0, 0, 0);
-            delay(1000);
-        }
+    // 2. Initialize TI ADS1256 24-bit Load Cell ADC (auto-retry on power-up glitches)
+    while (!adsInit()) {
+        Serial.println("[!] ADS1256 not responding. Retrying in 2s... (Check SPI wiring, 5V power, and shared GND)");
+        neopixelWrite(PIN_STATUS_LED, 30, 0, 0); // Red error
+        delay(1000);
+        neopixelWrite(PIN_STATUS_LED, 0, 0, 0);
+        delay(1000);
     }
     Serial.println("[✓] ADS1256 Load Cell ADC Ready (1000 SPS, PGA 64x, 5:1 avg -> 200 Hz)");
 
 #if AUTO_TARE_ON_BOOT
-    Serial.println("[*] Taring... keep the stand unloaded for ~2 seconds.");
+    Serial.println("[*] Taring... keep the stand unloaded and still for ~2 seconds.");
     if (adsMeasureTare(zero_tare_offset)) {
         Serial.printf("[✓] Zero offset measured: %.1f counts\n", zero_tare_offset);
+        if (fabsf(zero_tare_offset) > 7000000.0f) {
+            Serial.println("[!] WARNING: ADC reading is near rail! Check load cell wires on AIN0/AIN1.");
+        }
     } else {
         Serial.println("[!] Tare failed (ADC stalled). Using stored zero_tare_offset.");
     }
@@ -511,24 +518,47 @@ void setup() {
 
 void loop() {
     SensorPacket pkt;
-    if (xQueueReceive(dataQueue, &pkt, portMAX_DELAY) == pdTRUE) {
+    if (xQueueReceive(dataQueue, &pkt, pdMS_TO_TICKS(200)) == pdTRUE) {
         // 1. Send wirelessly over ESP-NOW to ground receiver board
         esp_now_send(broadcastAddress, (const uint8_t *)&pkt, sizeof(SensorPacket));
 
-        // Visual LED feedback: Flash bright neon pink on active motor burn, soft lavender on idle
-        if (pkt.thrust_lbf > 2.0f) {
+        // 2. Status LED feedback (visible from behind safety perimeter)
+        if (sensorFault) {
+            static bool faultBlink = false;
+            faultBlink = !faultBlink;
+            neopixelWrite(PIN_STATUS_LED, faultBlink ? 35 : 0, 0, 0); // Red fault flash
+        } else if (pkt.thrust_lbf > 2.0f) {
             neopixelWrite(PIN_STATUS_LED, 40, 2, 25); // Vibrant neon pink on active firing
         } else {
             static uint8_t pulseCounter = 0;
             pulseCounter++;
-            if (pulseCounter % 20 == 0) {
-                neopixelWrite(PIN_STATUS_LED, 8, 1, 10); // Soft purple pulse
-            } else if (pulseCounter % 20 == 10) {
-                neopixelWrite(PIN_STATUS_LED, 1, 0, 3);
+#if BENCH_SIMULATION_MODE
+            // Blue pulse warns that fake desk simulation mode is active
+            if (pulseCounter % 40 == 0) {
+                neopixelWrite(PIN_STATUS_LED, 0, 8, 35);
+            } else if (pulseCounter % 40 == 20) {
+                neopixelWrite(PIN_STATUS_LED, 0, 2, 10);
             }
+#else
+            if (sdCardActive) {
+                // Steady-ish green pulse = Armed live mode + MicroSD logging OK
+                if (pulseCounter % 40 == 0) {
+                    neopixelWrite(PIN_STATUS_LED, 0, 25, 4);
+                } else if (pulseCounter % 40 == 20) {
+                    neopixelWrite(PIN_STATUS_LED, 0, 10, 2);
+                }
+            } else {
+                // Slow amber blink = Armed live mode, but MicroSD NOT logging!
+                if (pulseCounter % 40 == 0) {
+                    neopixelWrite(PIN_STATUS_LED, 25, 12, 0);
+                } else if (pulseCounter % 40 == 20) {
+                    neopixelWrite(PIN_STATUS_LED, 0, 0, 0);
+                }
+            }
+#endif
         }
 
-        // 2. Log locally to MicroSD Card if present
+        // 3. Log locally to MicroSD Card if present
         if (sdCardActive && logFile) {
             char buffer[128];
             snprintf(buffer, sizeof(buffer), "%lu,%.2f,%.1f,%.1f,%.1f",
@@ -542,5 +572,10 @@ void loop() {
                 lastFlush = millis();
             }
         }
+    } else {
+        // No sample arrived in 200 ms -> flash red fault LED
+        static bool stallBlink = false;
+        stallBlink = !stallBlink;
+        neopixelWrite(PIN_STATUS_LED, stallBlink ? 35 : 0, 0, 0);
     }
 }

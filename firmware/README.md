@@ -40,6 +40,12 @@ Standard Wi-Fi direct to a laptop can struggle over 100–300+ feet across an op
   * `false` *(live test day)*: Reads the real TI ADS1256 hardware over SPI2 (`FSPI`) using differential `AIN0` / `AIN1` inputs.
 * **Calibration Helper (`CALIBRATION_SERIAL_RAW`):**
   * Set `CALIBRATION_SERIAL_RAW true` temporarily when running `calibrate.py` directly over USB Serial to stream raw ADC counts.
+* **Transmitter LED Status (GPIO 48):**
+  * **Green pulse:** Live armed mode + MicroSD logging OK.
+  * **Amber blink:** Live armed mode, but MicroSD card failed to mount / missing.
+  * **Blue pulse:** `BENCH_SIMULATION_MODE` is still `true` (sending fake test data).
+  * **Flashing Red:** ADS1256 ADC not responding or stalled (auto-retrying at boot).
+  * **Bright Neon Pink:** Active motor firing (`thrust > 2.0 lbf`).
 
 ### KiCad Rev 2 Hardware Pinout
 | Component | Function | ESP32-S3 Pin | Bus |
