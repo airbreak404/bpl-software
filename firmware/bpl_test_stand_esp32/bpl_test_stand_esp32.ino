@@ -128,7 +128,8 @@ typedef struct __attribute__((packed)) {
     float    temp_ambient_f;
 } SensorPacket;
 
-QueueHandle_t dataQueue;
+QueueHandle_t txQueue;
+QueueHandle_t sdQueue = NULL;
 TaskHandle_t samplingTaskHandle = NULL;
 volatile bool sensorFault = false;
 
@@ -351,7 +352,8 @@ void TaskSamplingCore1(void *pvParameters) {
         }
 
         SensorPacket pkt = generate_simulated_sample(simStartMs);
-        xQueueSend(dataQueue, &pkt, 0);
+        xQueueSend(txQueue, &pkt, 0);
+        if (sdQueue != NULL) xQueueSend(sdQueue, &pkt, 0);
     }
 #else
     pinMode(PIN_ADS_DRDY, INPUT_PULLUP);
@@ -382,10 +384,8 @@ void TaskSamplingCore1(void *pvParameters) {
         Serial.println((long)avg_counts);
 #endif
 
-        // Convert raw ADC counts to pounds using our calibrated scale factor
+        // Keep signed thrust so reversed load cell wires (negative) or zero drift show up clearly
         float measured_thrust = (avg_counts - zero_tare_offset) / calibration_counts_per_lbf;
-        // Note: If load cell reads 0.00 under compression, swap AIN0 and AIN1 wires.
-        if (measured_thrust < 0.0f) measured_thrust = 0.0f;
 
         SensorPacket pkt;
         pkt.timestamp_ms = millis() - startMs;
@@ -394,9 +394,33 @@ void TaskSamplingCore1(void *pvParameters) {
         pkt.temp_casing_f = 72.0f;
         pkt.temp_nozzle_f = 72.0f;
         pkt.temp_ambient_f = 72.0f;
-        xQueueSend(dataQueue, &pkt, 0);
+        xQueueSend(txQueue, &pkt, 0);
+        if (sdQueue != NULL) xQueueSend(sdQueue, &pkt, 0);
     }
 #endif
+}
+
+// Separate task for SD card writes so flash wear-leveling pauses never block wireless telemetry
+void TaskSDLogger(void *pvParameters) {
+    (void)pvParameters;
+    SensorPacket pkt;
+    uint32_t lastFlush = millis();
+
+    for (;;) {
+        if (xQueueReceive(sdQueue, &pkt, pdMS_TO_TICKS(500)) == pdTRUE) {
+            if (sdCardActive && logFile) {
+                char buffer[128];
+                snprintf(buffer, sizeof(buffer), "%lu,%.2f,%.1f,%.1f,%.1f",
+                         (unsigned long)pkt.timestamp_ms, pkt.thrust_lbf,
+                         pkt.temp_casing_f, pkt.temp_nozzle_f, pkt.temp_ambient_f);
+                logFile.println(buffer);
+            }
+        }
+        if (sdCardActive && logFile && (millis() - lastFlush > 500)) {
+            logFile.flush();
+            lastFlush = millis();
+        }
+    }
 }
 
 // Open a fresh numbered CSV on each boot (/bpl_run_001.csv, etc.) so tests don't overwrite each other
@@ -451,8 +475,9 @@ void setup() {
     Serial.println("[!]         Do NOT use screen temperature to judge safe stand approach!");
 #endif
 
-    // 1. Create FreeRTOS Queue for safe inter-core data transfer
-    dataQueue = xQueueCreate(256, sizeof(SensorPacket));
+    // 1. Create FreeRTOS Queues (separate queues keep SD writes from stalling ESP-NOW)
+    txQueue = xQueueCreate(256, sizeof(SensorPacket));
+    sdQueue = xQueueCreate(512, sizeof(SensorPacket));
 
 #if !BENCH_SIMULATION_MODE
     // 2. Initialize TI ADS1256 24-bit Load Cell ADC (auto-retry on power-up glitches)
@@ -515,7 +540,10 @@ void setup() {
         Serial.println("[✓] ESP-NOW Broadcast Peer Configured.");
     }
 
-    // 5. Pin High-Speed Sampling Task to Core 1
+    // 5. Pin High-Speed Sampling Task to Core 1, and SD Writer to Core 0
+    if (sdCardActive && sdQueue != NULL) {
+        xTaskCreatePinnedToCore(TaskSDLogger, "SDLoggerTask", 4096, NULL, 1, NULL, 0);
+    }
     xTaskCreatePinnedToCore(
         TaskSamplingCore1,
         "SamplingTask",
@@ -531,7 +559,7 @@ void setup() {
 
 void loop() {
     SensorPacket pkt;
-    if (xQueueReceive(dataQueue, &pkt, pdMS_TO_TICKS(200)) == pdTRUE) {
+    if (xQueueReceive(txQueue, &pkt, pdMS_TO_TICKS(200)) == pdTRUE) {
         // 1. Send wirelessly over ESP-NOW to ground receiver board
         esp_now_send(broadcastAddress, (const uint8_t *)&pkt, sizeof(SensorPacket));
 
@@ -569,21 +597,6 @@ void loop() {
                 }
             }
 #endif
-        }
-
-        // 3. Log locally to MicroSD Card if present
-        if (sdCardActive && logFile) {
-            char buffer[128];
-            snprintf(buffer, sizeof(buffer), "%lu,%.2f,%.1f,%.1f,%.1f",
-                     (unsigned long)pkt.timestamp_ms, pkt.thrust_lbf,
-                     pkt.temp_casing_f, pkt.temp_nozzle_f, pkt.temp_ambient_f);
-            logFile.println(buffer);
-
-            static uint32_t lastFlush = 0;
-            if (millis() - lastFlush > 500) {
-                logFile.flush();
-                lastFlush = millis();
-            }
         }
     } else {
         // No sample arrived in 200 ms -> flash red fault LED

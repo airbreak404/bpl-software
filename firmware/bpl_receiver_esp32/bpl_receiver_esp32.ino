@@ -11,9 +11,9 @@
  * Listens for low-latency, long-range ESP-NOW telemetry packets beamed from
  * the static test stand transmitter board.
  *
- * Accepts both the full 20-byte SensorPacket (thrust + thermocouples) and the
- * 8-byte thrust-only packet, always printing 6-column CSV with RSSI over USB
- * Serial at 115200 baud for bpl_web_server.py, ground_station.py, and Serial Studio.
+ * Queues incoming packets safely from the Wi-Fi callback and forwards them
+ * as 6-column CSV with RSSI over USB Serial at 115200 baud for
+ * bpl_web_server.py, ground_station.py, and Serial Studio.
  * ==============================================================================
  */
 
@@ -40,11 +40,13 @@ typedef struct __attribute__((packed)) {
     float    thrust_lbf;
 } LegacyThrustPacket;
 
-portMUX_TYPE rxMux = portMUX_INITIALIZER_UNLOCKED;
+typedef struct {
+    SensorPacket pkt;
+    int8_t       rssi;
+} RxQueueItem;
+
+QueueHandle_t rxQueue = NULL;
 volatile uint32_t packetsReceived = 0;
-volatile bool newPacketFlag = false;
-volatile int8_t latestRSSI = 0;
-SensorPacket latestPacket;
 
 // ESP-NOW Receive Callback (ESP-IDF 5.x / Arduino ESP32 core 3.x compatible)
 #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
@@ -52,33 +54,33 @@ void onDataRecv(const esp_now_recv_info_t *recv_info, const uint8_t *data, int l
 #else
 void onDataRecv(const uint8_t *mac_addr, const uint8_t *data, int len) {
 #endif
-    SensorPacket incoming;
+    RxQueueItem item = {};
     if (len == sizeof(SensorPacket)) {
-        memcpy(&incoming, data, sizeof(SensorPacket));
+        memcpy(&item.pkt, data, sizeof(SensorPacket));
     } else if (len == sizeof(LegacyThrustPacket)) {
         // Older 8-byte thrust-only firmware: fill placeholder room temps for dashboard compatibility
         LegacyThrustPacket legacy;
         memcpy(&legacy, data, sizeof(LegacyThrustPacket));
-        incoming.timestamp_ms = legacy.timestamp_ms;
-        incoming.thrust_lbf = legacy.thrust_lbf;
-        incoming.temp_casing_f = 72.0f;
-        incoming.temp_nozzle_f = 72.0f;
-        incoming.temp_ambient_f = 72.0f;
+        item.pkt.timestamp_ms = legacy.timestamp_ms;
+        item.pkt.thrust_lbf = legacy.thrust_lbf;
+        item.pkt.temp_casing_f = 72.0f;
+        item.pkt.temp_nozzle_f = 72.0f;
+        item.pkt.temp_ambient_f = 72.0f;
     } else {
         return;
     }
 
-    // Lock briefly so the main loop never reads a half-copied packet
-    portENTER_CRITICAL_ISR(&rxMux);
-    memcpy(&latestPacket, &incoming, sizeof(SensorPacket));
 #if ESP_ARDUINO_VERSION >= ESP_ARDUINO_VERSION_VAL(3, 0, 0)
     if (recv_info && recv_info->rx_ctrl) {
-        latestRSSI = recv_info->rx_ctrl->rssi;
+        item.rssi = recv_info->rx_ctrl->rssi;
     }
 #endif
-    packetsReceived++;
-    newPacketFlag = true;
-    portEXIT_CRITICAL_ISR(&rxMux);
+
+    // Push into FreeRTOS queue so back-to-back packets never overwrite each other
+    if (rxQueue != NULL) {
+        xQueueSend(rxQueue, &item, 0);
+        packetsReceived++;
+    }
 }
 
 void setup() {
@@ -92,6 +94,8 @@ void setup() {
     Serial.println("\n=======================================================");
     Serial.println("  BPL STATIC TEST STAND — GROUND RECEIVER (ESP-NOW)    ");
     Serial.println("=======================================================");
+
+    rxQueue = xQueueCreate(64, sizeof(RxQueueItem));
 
     // Set Wi-Fi to Station mode for ESP-NOW
     WiFi.mode(WIFI_STA);
@@ -122,38 +126,29 @@ void setup() {
 }
 
 void loop() {
-    if (newPacketFlag) {
-        SensorPacket pkt;
-        int8_t rssi;
-
-        portENTER_CRITICAL(&rxMux);
-        newPacketFlag = false;
-        memcpy(&pkt, &latestPacket, sizeof(SensorPacket));
-        rssi = latestRSSI;
-        portEXIT_CRITICAL(&rxMux);
-
+    RxQueueItem item;
+    if (xQueueReceive(rxQueue, &item, pdMS_TO_TICKS(5)) == pdTRUE) {
         // Print raw CSV row with RSSI over USB Serial to laptop
         char buffer[140];
         snprintf(buffer, sizeof(buffer), "%lu,%.2f,%.1f,%.1f,%.1f,%d",
-                 (unsigned long)pkt.timestamp_ms,
-                 pkt.thrust_lbf,
-                 pkt.temp_casing_f,
-                 pkt.temp_nozzle_f,
-                 pkt.temp_ambient_f,
-                 rssi);
+                 (unsigned long)item.pkt.timestamp_ms,
+                 item.pkt.thrust_lbf,
+                 item.pkt.temp_casing_f,
+                 item.pkt.temp_nozzle_f,
+                 item.pkt.temp_ambient_f,
+                 item.rssi);
 
         Serial.println(buffer);
 
-        // Color-code LED: Green/Cyan = Strong, Amber = Fair, Neon Pink = Fringe
-        if (rssi >= -65) {
-            neopixelWrite(PIN_STATUS_LED, 0, 30, 15); // Emerald cyan
-        } else if (rssi >= -80) {
-            neopixelWrite(PIN_STATUS_LED, 25, 15, 0); // Amber
-        } else {
-            neopixelWrite(PIN_STATUS_LED, 35, 2, 25); // Neon pink
+        // Update LED once queue catches up (avoids WS2812 timing delays mid-burst)
+        if (uxQueueMessagesWaiting(rxQueue) == 0) {
+            if (item.rssi >= -65) {
+                neopixelWrite(PIN_STATUS_LED, 0, 30, 15); // Emerald cyan (Strong)
+            } else if (item.rssi >= -80) {
+                neopixelWrite(PIN_STATUS_LED, 25, 15, 0); // Amber (Fair)
+            } else {
+                neopixelWrite(PIN_STATUS_LED, 35, 2, 25); // Neon pink (Fringe)
+            }
         }
     }
-
-    // Small yield for background RTOS tasks
-    vTaskDelay(pdMS_TO_TICKS(1));
 }
