@@ -1,5 +1,5 @@
 # BPL Telemetry - External Antenna Benchmark Report
-**Author:** Tyler Howard & BPL Avionics / Software Subteam  
+**Author:** Tyler Howard & BPL Software / Electronics Subteam  
 **Affiliation:** AIAA Pegasus Chapter, Western Michigan University  
 **Date:** November 24, 2026  
 **Status:** FULLY VERIFIED & VALIDATED

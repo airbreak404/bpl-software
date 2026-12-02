@@ -3,7 +3,7 @@
 ==============================================================================
 🌸 BRONCO PROPULSION LABORATORY (BPL) - CUTE & COOL RANGE DEMO 🌸
 ==============================================================================
-Designed for BPL Software & Avionics Team Demonstration (Nov 24, 2026)
+Designed for BPL Software & Electronics Team Demonstration (Nov 24, 2026)
 Author: Tyler Howard & BPL Software Subteam
 AIAA Pegasus Chapter • Western Michigan University
 
@@ -167,7 +167,7 @@ def main():
     print("\033[2J\033[H", end="") # Clear screen
     print(f"{PINK_HOT}🌸 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 🌸{RESET}")
     print(f"{BOLD}{PINK_GLOW}     ✨ BRONCO PROPULSION LABORATORY — LIVE ANTENNA DEMO ✨{RESET}")
-    print(f"{PURPLE}          WMU AIAA Pegasus Chapter • Avionics & Software Subteam{RESET}")
+    print(f"{PURPLE}          WMU AIAA Pegasus Chapter • Software & Electronics Subteam{RESET}")
     print(f"{PINK_HOT}🌸 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 🌸{RESET}")
     print(f"{PINK_SOFT}Connecting to Receiver:{RESET} {CYAN}{port}{RESET} (115200 baud)...")
 

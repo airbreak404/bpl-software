@@ -3,7 +3,7 @@
 ==============================================================================
 🌸 BRONCO PROPULSION LABORATORY (BPL) - OFFICIAL TEAM DEMO GROUND STATION 🌸
 ==============================================================================
-Avionics & Software Subteam Demonstration System (AIAA Pegasus Chapter)
+Software & Electronics Subteam Demonstration System (AIAA Pegasus Chapter)
 Target: 5:00 PM Software Team Meeting with Olivia
 
 Features:
@@ -153,7 +153,7 @@ def main():
 
     print("\033[2J\033[H", end="")
     print(f"{PINK_HOT}🌸 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 🌸{RESET}")
-    print(f"{BOLD}{PINK_GLOW}     ✨ AIAA BPL AVIONICS & TELEMETRY GROUND STATION ✨{RESET}")
+    print(f"{BOLD}{PINK_GLOW}     ✨ AIAA BPL STATIC TEST STAND GROUND STATION ✨{RESET}")
     print(f"{PURPLE}          Bronco Propulsion Laboratory • Western Michigan University{RESET}")
     print(f"{PINK_HOT}🌸 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 🌸{RESET}")
     print(f"{PINK_SOFT}Receiver Port:{RESET} {CYAN}{port}{RESET} (115200 baud) • {BOLD}{PINK_HOT}Cyberpunk / Pink Theme{RESET}")

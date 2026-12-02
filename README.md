@@ -1,4 +1,4 @@
-# Bronco Propulsion Laboratory (BPL) — Avionics & Software DAQ
+# Bronco Propulsion Laboratory (BPL) — Static Test Stand Software & DAQ
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/)
 [![Hardware](https://img.shields.io/badge/hardware-ESP32--S3-green.svg)](https://www.espressif.com/en/products/socs/esp32-s3)
@@ -11,7 +11,7 @@ Official software, firmware, and ground station data acquisition system for the 
 
 ## What Does This Project Do?
 
-When we test a solid rocket motor on the test stand, the motor fires for about 1.5 to 2.5 seconds. Our avionics and software system handles three critical jobs:
+When we test a solid rocket motor on the test stand, the motor fires for about 1.5 to 2.5 seconds. Our electronics and software system handles three critical jobs:
 
 1. **High-Speed Sensor Reading (200 Hz):** Reads the thrust scale (load cell) and three temperature sensors 200 times every second.
 2. **Dual-Board Wireless Telemetry:** An onboard ESP32-S3 logs all raw data to a MicroSD card and beams real-time data through the air via **ESP-NOW** to a receiver board plugged into the mission laptop.
@@ -23,7 +23,7 @@ When we test a solid rocket motor on the test stand, the motor fires for about 1
 
 ```
 ┌───────────────────────────────────────┐                 ┌───────────────────────────────────────┐
-│     STAND AVIONICS (Transmitter)      │                 │     GROUND STATION (Receiver)         │
+│     TEST STAND (Transmitter)          │                 │     GROUND STATION (Receiver)         │
 │     ESP32-S3 @ Static Test Stand      │                 │     ESP32-S3 @ Mission Laptop         │
 ├───────────────────────────────────────┤                 ├───────────────────────────────────────┤
 │ • 24-bit ADC Load Cell (Thrust Force) │   ESP-NOW 2.4G  │ • Catches wireless telemetry packets  │
@@ -148,7 +148,7 @@ This automatically:
 
 | Subsystem | Sensor / IC | Interface | ESP32-S3 Pins |
 | :--- | :--- | :--- | :--- |
-| **Thrust Measurement** | TI ADS1256 (24-bit ADC) | SPI2 (FSPI) | `CS: 10`, `MOSI: 11`, `SCLK: 12`, `MISO: 13`, `DRDY: 14` |
+| **Thrust Measurement** | TI ADS1256 (24-bit ADC) | SPI2 (FSPI) | `CS: 10`, `MOSI: 11`, `SCLK: 12`, `MISO: 13`, `DRDY: 14`, `RST: 9` |
 | **Casing Temperature** | MAX31856 Thermocouple | SPI3 (HSPI) | `CS: 7`, `SCK: 4`, `MISO: 5`, `MOSI: 6` |
 | **Forward Closure Temp** | MAX31856 Thermocouple | SPI3 (HSPI) | `CS: 15`, `SCK: 4`, `MISO: 5`, `MOSI: 6` |
 | **Nozzle Temperature** | MAX31856 Thermocouple | SPI3 (HSPI) | `CS: 16`, `SCK: 4`, `MISO: 5`, `MOSI: 6` |
@@ -160,8 +160,9 @@ This automatically:
 ## Team & Credits
 
 **Western Michigan University — AIAA Pegasus Chapter**  
-* **Software Subteam:** Tyler Howard, Sarah Marcinkiewicz, Sofia Martinez
-* **Electronics / Hardware Subteam:** David Insignares
-* **Project Lead:** Alex Fischer
+* **Team Lead:** Olivia Perez
+* **Faculty Advisor:** Dr. O'Connell
+* **Software Subteam:** Tyler Howard, Sarah Marcinkiewicz, Sofia Martinez, Ingrid Kubick
+* **Electronics Subteam:** David Insignares
 
 For questions or contributions, submit a pull request or open an issue on [GitHub](https://github.com/airbreak404/bpl-software).

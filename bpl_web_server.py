@@ -3,7 +3,7 @@
 ==============================================================================
 🌸 BRONCO PROPULSION LABORATORY — REAL-TIME MISSION CONTROL WEB SERVER 🌸
 ==============================================================================
-Avionics & Telemetry Web Ground Station (WMU AIAA Pegasus Chapter)
+Test Stand Telemetry Web Ground Station (WMU AIAA Pegasus Chapter)
 Target Hardware: Dual ESP32-S3 N16R8 boards (200 Hz ESP-NOW + IPEX Mod)
 Authors: Tyler Howard & BPL Software Subteam
 
@@ -424,7 +424,7 @@ class TelemetryHTTPHandler(SimpleHTTPRequestHandler):
 
 def main():
     print(f"\n\033[38;5;198m🌸 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 🌸\033[0m")
-    print(f"\033[1m\033[38;5;205m     ✨ AIAA BPL AVIONICS & TELEMETRY WEB MISSION CONTROL ✨\033[0m")
+    print(f"\033[1m\033[38;5;205m     ✨ AIAA BPL STATIC TEST STAND WEB MISSION CONTROL ✨\033[0m")
     print(f"\033[38;5;141m          Bronco Propulsion Laboratory • Western Michigan University\033[0m")
     print(f"\033[38;5;198m🌸 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 🌸\033[0m")
     print(f"\033[38;5;218mLocal Web Server:\033[0m  \033[38;5;51mhttp://localhost:{PORT}\033[0m")

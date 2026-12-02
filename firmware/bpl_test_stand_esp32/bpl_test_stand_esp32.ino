@@ -1,6 +1,6 @@
 /**
  * ==============================================================================
- * Bronco Propulsion Laboratory (BPL) - Static Test Stand Avionics DAQ Firmware
+ * Bronco Propulsion Laboratory (BPL) - Static Test Stand DAQ & Telemetry Firmware
  * ==============================================================================
  * Target Hardware: ESP32-S3 N16R8 (DevKitC-1 / YD-ESP32-S3)
  * Authors: BPL Software & Electronics Subteams
@@ -463,7 +463,7 @@ void setup() {
     neopixelWrite(PIN_STATUS_LED, 10, 10, 0); // Yellow initializing
 
     Serial.println("\n=======================================================");
-    Serial.println("  BPL STATIC TEST STAND — AVIONICS TRANSMITTER        ");
+    Serial.println("  BPL STATIC TEST STAND — TELEMETRY TRANSMITTER      ");
     Serial.println("=======================================================");
 
 #if BENCH_SIMULATION_MODE
@@ -554,7 +554,7 @@ void setup() {
         1                     // Run on Core 1
     );
 
-    Serial.println("[✓] Avionics Telemetry Transmitter Ready.\n");
+    Serial.println("[✓] Test Stand Telemetry Transmitter Ready.\n");
 }
 
 void loop() {

@@ -1,6 +1,6 @@
 # BPL Static Test Stand — Software & DAQ Checklist
 
-A quick step-by-step checklist for the software and telemetry subteam (Tyler, Sarah, Sofia) on test day.
+A quick step-by-step checklist for the software subteam (Tyler, Sarah, Sofia, Ingrid) on test day.
 
 ---
 
@@ -16,7 +16,7 @@ A quick step-by-step checklist for the software and telemetry subteam (Tyler, Sa
 ---
 
 ### Phase 2: On-Site Stand Setup (At Michiana Bunker)
-- [ ] **Power Stand (Hands Off for 3 Seconds):** Flip the stand power switch ON and **do not touch or load the stand for 3 seconds** while `AUTO_TARE_ON_BOOT` measures the zero baseline.
+- [ ] **Power Stand (Hands Off for 3 Seconds):** Flip the stand power switch ON (12V SLA battery) and **do not touch or load the stand for 3 seconds** while `AUTO_TARE_ON_BOOT` measures the zero baseline.
 - [ ] **Verify Transmitter Status LED (GPIO 48):**
   - **Green pulse:** Live mode + MicroSD logging active (good to go).
   - **Amber blink:** MicroSD not detected (wireless only — check card/wires).
@@ -36,7 +36,7 @@ A quick step-by-step checklist for the software and telemetry subteam (Tyler, Sa
 ### Phase 3: T-5 Minute Countdown
 - [ ] **Clear the Pad:** All personnel retreat behind the safety perimeter (>100 feet away).
 - [ ] **Start File Recording:**
-  - Ensure local MicroSD logging is active (green LED steady on stand).
+  - Ensure local MicroSD logging is active (green LED pulsing on stand).
   - Confirm laptop ground station is actively saving incoming telemetry to CSV (`data/telemetry_<timestamp>.csv`).
 - [ ] **Zero Tare Verification:** Confirm scale baseline is resting stable within ±0.2 lbs. (Software automatically takes a 500 ms rolling tare prior to ignition).
 - [ ] **Ignition Go/No-Go:** Report: *"Software and Data Acquisition is GO for launch."*
@@ -62,4 +62,4 @@ A quick step-by-step checklist for the software and telemetry subteam (Tyler, Sa
   - Total Impulse (N·s) & Letter Class (e.g. J class)
   - Burn Duration (seconds)
   - Comparison to manufacturer certified spec (% error)
-- [ ] Export outputs: PNG plot and Excel summary workbook are ready in `reports/` for immediate review by Olivia, Dr. Burns, and Dr. O'Connell.
+- [ ] Export outputs: PNG plot and Excel summary workbook are ready in `reports/` for immediate review by Olivia and Dr. O'Connell.

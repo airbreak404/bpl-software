@@ -1,5 +1,5 @@
 # 🌸 Bronco Propulsion Laboratory (BPL) — Windows Setup & Operation Guide
-**Western Michigan University • AIAA Pegasus Chapter • Avionics & Telemetry Subteam**
+**Western Michigan University • AIAA Pegasus Chapter • Software & Electronics Subteams**
 
 This guide provides step-by-step instructions for team members running the BPL Mission Control Ground Station on **Windows 10 / Windows 11**.
 
@@ -15,7 +15,7 @@ This guide provides step-by-step instructions for team members running the BPL M
 
 ### B. USB Driver (CH343 / CH340 / CP210x)
 Our ESP32-S3 ground station boards use WCH CH343 / CH340 or native USB CDC. Windows 11 automatically detects them as `USB Serial Device (COMx)`.
-* If your board shows up with a yellow warning triangle in **Device Manager** > **Ports (COM & LPT)**, download the official WCH driver from [wch.cn/downloads/CH341SER_EXE.html](https://www.wch.cn/downloads/CH341SER_EXE.html) or contact the Avionics leads.
+* If your board shows up with a yellow warning triangle in **Device Manager** > **Ports (COM & LPT)**, download the official WCH driver from [wch.cn/downloads/CH341SER_EXE.html](https://www.wch.cn/downloads/CH341SER_EXE.html) or ask in `#software` / `#electronics` on Discord.
 
 ---
 

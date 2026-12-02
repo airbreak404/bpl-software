@@ -5,7 +5,7 @@ cls
 
 echo ==============================================================================
 echo   🌸 WMU AIAA • BRONCO PROPULSION LABORATORY (BPL) MISSION CONTROL 🌸
-echo          Western Michigan University - Avionics & Telemetry Team
+echo          Western Michigan University - Software & Telemetry Team
 echo ==============================================================================
 echo.
 

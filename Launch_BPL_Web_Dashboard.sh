@@ -9,7 +9,7 @@ DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 cd "$DIR"
 
 echo -e "\033[38;5;198m🌸 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 🌸\033[0m"
-echo -e "\033[1;38;5;205m     ✨ WMU AIAA BPL AVIONICS & TELEMETRY MISSION CONTROL ✨\033[0m"
+echo -e "\033[1;38;5;205m     ✨ WMU AIAA BPL STATIC TEST STAND MISSION CONTROL ✨\033[0m"
 echo -e "\033[38;5;141m          Western Michigan University • Linux Launcher\033[0m"
 echo -e "\033[38;5;198m🌸 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 🌸\033[0m"
 

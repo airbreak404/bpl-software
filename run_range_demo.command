@@ -1,6 +1,6 @@
 #!/bin/bash
 # ==============================================================================
-# 🌸 AIAA BPL AVIONICS & TELEMETRY LIVE DEMO LAUNCHER 🌸
+# 🌸 AIAA BPL STATIC TEST STAND LIVE DEMO LAUNCHER 🌸
 # Double-click to start the live rocket motor & RF ground station for the team!
 # ==============================================================================
 

@@ -1,6 +1,6 @@
 #!/bin/bash
 # ==============================================================================
-# 🌸 AIAA BPL AVIONICS & TELEMETRY WEB MISSION CONTROL LAUNCHER 🌸
+# 🌸 AIAA BPL STATIC TEST STAND WEB MISSION CONTROL LAUNCHER 🌸
 # Double-click to start live web telemetry ground station for macOS!
 # ==============================================================================
 
