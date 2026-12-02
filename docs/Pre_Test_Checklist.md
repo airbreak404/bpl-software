@@ -62,4 +62,4 @@ A quick step-by-step checklist for the software subteam (Tyler, Sarah, Sofia, In
   - Total Impulse (N·s) & Letter Class (e.g. J class)
   - Burn Duration (seconds)
   - Comparison to manufacturer certified spec (% error)
-- [ ] Export outputs: PNG plot and Excel summary workbook are ready in `reports/` for immediate review by Olivia and Dr. O'Connell.
+- [ ] Export outputs: PNG plot and Excel summary workbook are ready in `reports/` for immediate review by BPL leadership and faculty advisors.

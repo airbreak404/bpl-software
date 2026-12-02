@@ -160,9 +160,10 @@ This automatically:
 ## Team & Credits
 
 **Western Michigan University — AIAA Pegasus Chapter**  
-* **Team Lead:** Olivia Perez
-* **Faculty Advisor:** Dr. O'Connell
-* **Software Subteam:** Tyler Howard, Sarah Marcinkiewicz, Sofia Martinez, Ingrid Kublick
-* **Electronics Subteam:** David Insignares
+* **BPL Team Lead:** Alex Fischer
+* **Software Subteam:** Olivia Perez (Sublead), Tyler Howard, Sarah Marcinkiewicz, Sofia Martinez, Ingrid Kublick
+* **Electronics Subteam:** David Insignares (Sublead)
+* **Systems Subteam:** Safia Abiad (Sublead / Safety Officer)
+* **Faculty Advisors:** Dr. O'Connell, Dr. Roy
 
 For questions or contributions, submit a pull request or open an issue on [GitHub](https://github.com/airbreak404/bpl-software).
