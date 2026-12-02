@@ -51,8 +51,9 @@ Standard Wi-Fi direct to a laptop can struggle over 100–300+ feet across an op
 | Component | Function | ESP32-S3 Pin | Bus |
 | :--- | :--- | :--- | :--- |
 | **TI ADS1256 (24-bit ADC)** | Load Cell Thrust (`AIN0`/`AIN1`) | GPIO 10 (CS), 11 (MOSI), 12 (SCLK), 13 (MISO), 14 (DRDY), 9 (RST) | SPI2 (FSPI) |
+| **Zemic H3G-250lb Load Cell** | Force Bridge -> ADS1256 / 5V | Green (`AIN0`), White (`AIN1`), Red (`5V`), Black (`GND`), Shield (`GND` ADC side) | Analog |
 | **3x MAX31856** *(Reserved)* | Casing / Fwd / Nozzle Temps | GPIO 4 (SCK), 5 (MISO), 6 (MOSI), 7 / 15 / 16 (CS) | SPI3 (HSPI) |
-| **MicroSD Logger** | High-Speed 4-bit Log | GPIO 38 (CLK), 39 (CMD), 40 (D0), 41 (D1), 42 (D2), 2 (D3) | SDMMC |
+| **MicroSD Logger** *(3.3V only!)* | High-Speed 4-bit Log | GPIO 38 (CLK), 39 (CMD), 40 (D0), 41 (D1), 42 (D2), 2 (D3), `3V3`, `GND` | SDMMC |
 
 ---
 
