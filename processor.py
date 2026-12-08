@@ -59,19 +59,19 @@ CERTIFIED_SPECS = {
 # Standard rocket motor letter classes (A through M) based on total impulse in Newton-seconds.
 # In rocketry, every letter has double the total push energy of the letter before it.
 MOTOR_CLASSES = [
-    ("A", 1.26, 2.5),
-    ("B", 2.51, 5.0),
-    ("C", 5.01, 10.0),
-    ("D", 10.01, 20.0),
-    ("E", 20.01, 40.0),
-    ("F", 40.01, 80.0),
-    ("G", 80.01, 160.0),
-    ("H", 160.01, 320.0),
-    ("I", 320.01, 640.0),
-    ("J", 640.01, 1280.0),
-    ("K", 1280.01, 2560.0),
-    ("L", 2560.01, 5120.0),
-    ("M", 5120.01, 10240.0),
+    ("A", 2.5),
+    ("B", 5.0),
+    ("C", 10.0),
+    ("D", 20.0),
+    ("E", 40.0),
+    ("F", 80.0),
+    ("G", 160.0),
+    ("H", 320.0),
+    ("I", 640.0),
+    ("J", 1280.0),
+    ("K", 2560.0),
+    ("L", 5120.0),
+    ("M", 10240.0),
 ]
 
 def find_motor_letter(impulse_ns):
@@ -79,12 +79,14 @@ def find_motor_letter(impulse_ns):
     Takes total impulse in Newton-seconds and returns which letter class it belongs to
     (e.g. 'I class (approx 43% into class)').
     """
-    for letter, low, high in MOTOR_CLASSES:
-        if low <= impulse_ns <= high:
+    low = 1.26
+    if impulse_ns < low:
+        return "< A class"
+    for letter, high in MOTOR_CLASSES:
+        if impulse_ns <= high:
             pct = ((impulse_ns - low) / (high - low)) * 100
             return f"{letter} (approx {pct:.0f}% into class)"
-    if impulse_ns < 1.26:
-        return "< A class"
+        low = high
     return "> M class"
 
 def run_analysis(csv_file, save_folder=None, motor_choice=None):
@@ -139,7 +141,7 @@ def run_analysis(csv_file, save_folder=None, motor_choice=None):
     peak_force = df["smooth_thrust_lbf"].max()
     threshold = 0.05 * peak_force  
     
-    burn_pts = df[df["smooth_thrust_lbf"] >= threshold]
+    burn_pts = df[(df["smooth_thrust_lbf"] > 0) & (df["smooth_thrust_lbf"] >= threshold)]
     if len(burn_pts) < 5:
         print("Warning: Could not find a clear motor firing in this data file.")
         return None

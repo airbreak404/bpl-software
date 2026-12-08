@@ -13,11 +13,17 @@ Official software, firmware, and ground station data acquisition system for the 
 
 When we test a solid rocket motor on the test stand, the motor fires for about 1.5 to 2.5 seconds. Our electronics and software system handles three critical jobs:
 
-1. **High-Speed Sensor Reading (200 Hz):** Reads the thrust scale (load cell) and three temperature sensors 200 times every second.
-2. **Dual-Board Wireless Telemetry:** An onboard ESP32-S3 logs all raw data to a MicroSD card and beams real-time data through the air via **ESP-NOW** to a receiver board plugged into the mission laptop.
+1. **High-Speed Sensor Reading (200 Hz):** Reads the thrust scale (load cell) at a target of 200 samples per second. The current stand firmware uses placeholder temperatures.
+2. **Dual-Board Wireless Telemetry:** An onboard ESP32-S3 writes force readings to a MicroSD card and beams real-time data through the air via **ESP-NOW** to a receiver board plugged into the mission laptop.
 3. **Automated Data Processing:** Python software zeroes the scale, isolates the rocket burn window, calculates peak thrust, average thrust, burn time, and total impulse, and exports clean graphs and Excel reports in seconds.
 
 ---
+
+## Reading thrust data
+
+- **SD card** — New `bpl_run_*.csv` files include `thrust_n` (newtons) and `thrust_lbf` (pounds-force). Update the stand transmitter using the [firmware guide](firmware/README.md) to get the new column. The checked-in sketch defaults to bench simulation. Follow the [pre-test checklist](docs/Pre_Test_Checklist.md) for live measurements.
+- **Dashboard** — The thrust readout shows both units. The needle stops at 120 lbf, and the numbers display readings above that range.
+- **Offline report** — Run `python3 processor.py path/to/bpl_run_001.csv` to review saved thrust data. Existing five-column logs are supported.
 
 ## System Architecture
 

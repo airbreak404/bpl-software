@@ -400,6 +400,10 @@ void TaskSamplingCore1(void *pvParameters) {
 #endif
 }
 
+static constexpr float LBF_TO_NEWTONS = 4.4482216f;
+static constexpr char SD_LOG_HEADER[] =
+    "timestamp_ms,thrust_lbf,temp_casing_f,temp_nozzle_f,temp_ambient_f,thrust_n";
+
 // Separate task for SD card writes so flash wear-leveling pauses never block wireless telemetry
 void TaskSDLogger(void *pvParameters) {
     (void)pvParameters;
@@ -410,9 +414,10 @@ void TaskSDLogger(void *pvParameters) {
         if (xQueueReceive(sdQueue, &pkt, pdMS_TO_TICKS(500)) == pdTRUE) {
             if (sdCardActive && logFile) {
                 char buffer[128];
-                snprintf(buffer, sizeof(buffer), "%lu,%.2f,%.1f,%.1f,%.1f",
+                snprintf(buffer, sizeof(buffer), "%lu,%.2f,%.1f,%.1f,%.1f,%.2f",
                          (unsigned long)pkt.timestamp_ms, pkt.thrust_lbf,
-                         pkt.temp_casing_f, pkt.temp_nozzle_f, pkt.temp_ambient_f);
+                         pkt.temp_casing_f, pkt.temp_nozzle_f, pkt.temp_ambient_f,
+                         pkt.thrust_lbf * LBF_TO_NEWTONS);
                 logFile.println(buffer);
             }
         }
@@ -431,7 +436,7 @@ static bool openNextLogFile() {
         if (!SD_MMC.exists(path)) {
             logFile = SD_MMC.open(path, FILE_WRITE);
             if (logFile) {
-                logFile.println("timestamp_ms,thrust_lbf,temp_casing_f,temp_nozzle_f,temp_ambient_f");
+                logFile.println(SD_LOG_HEADER);
                 logFile.flush();
                 Serial.printf("[✓] MicroSD Logging to %s (4-bit High Speed)\n", path);
                 return true;
@@ -440,14 +445,14 @@ static bool openNextLogFile() {
         }
     }
 
-    // Fallback if 999 files already exist
-    logFile = SD_MMC.open("/bpl_test_stand_log.csv", FILE_APPEND);
+    // Use a separate fallback file so older five-column logs stay readable.
+    logFile = SD_MMC.open("/bpl_test_stand_log_with_newtons.csv", FILE_APPEND);
     if (logFile) {
         if (logFile.size() == 0) {
-            logFile.println("timestamp_ms,thrust_lbf,temp_casing_f,temp_nozzle_f,temp_ambient_f");
+            logFile.println(SD_LOG_HEADER);
             logFile.flush();
         }
-        Serial.println("[✓] MicroSD Logging to /bpl_test_stand_log.csv");
+        Serial.println("[✓] MicroSD Logging to /bpl_test_stand_log_with_newtons.csv");
         return true;
     }
     return false;

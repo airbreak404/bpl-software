@@ -1412,14 +1412,14 @@
       document.getElementById('svgThrustArc').setAttribute('stroke-dashoffset', offset);
       
       const valElem = document.getElementById('valThrust');
-      valElem.textContent = clamped.toFixed(1);
+      valElem.textContent = lbf.toFixed(1);
 
       // Dual lbf and Newtons
-      const newtons = Math.round(clamped * 4.44822);
+      const newtons = Math.round(lbf * 4.44822);
       document.getElementById('valThrustNewtons').textContent = `${newtons} N`;
 
-      if (clamped > peakThrust) {
-        peakThrust = clamped;
+      if (lbf > peakThrust) {
+        peakThrust = lbf;
         const peakN = Math.round(peakThrust * 4.44822);
         document.getElementById('lblPeakThrust').innerText = peakThrust.toFixed(1);
         document.getElementById('lblPeakUnit').innerText = `LBF (${peakN} N)`;
