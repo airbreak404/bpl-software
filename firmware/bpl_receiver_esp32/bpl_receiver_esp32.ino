@@ -101,8 +101,9 @@ void setup() {
     WiFi.mode(WIFI_STA);
     WiFi.disconnect();
 
-    // Long Range (LR) mode for maximum open-field distance
+    // Long Range (LR) mode + explicit Channel 1 to match stand transmitter
     esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
+    esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
 
     Serial.print("[✓] Receiver MAC Address: ");
     Serial.println(WiFi.macAddress());
@@ -117,7 +118,7 @@ void setup() {
 
     esp_now_register_recv_cb(onDataRecv);
 
-    Serial.println("[✓] ESP-NOW Receiver Online.");
+    Serial.println("[✓] ESP-NOW Receiver Online (Channel 1).");
     Serial.println("[✓] Listening for Stand Telemetry Packets...\n");
     Serial.println("timestamp_ms,thrust_lbf,temp_casing_f,temp_nozzle_f,temp_ambient_f,rssi_dbm");
 
@@ -140,14 +141,19 @@ void loop() {
 
         Serial.println(buffer);
 
-        // Update LED once queue catches up (avoids WS2812 timing delays mid-burst)
+        // Update LED once queue catches up and signal tier changes (avoids WS2812 timing delays mid-burst)
         if (uxQueueMessagesWaiting(rxQueue) == 0) {
-            if (item.rssi >= -65) {
-                neopixelWrite(PIN_STATUS_LED, 0, 30, 15); // Emerald cyan (Strong)
-            } else if (item.rssi >= -80) {
-                neopixelWrite(PIN_STATUS_LED, 25, 15, 0); // Amber (Fair)
-            } else {
-                neopixelWrite(PIN_STATUS_LED, 35, 2, 25); // Neon pink (Fringe)
+            static uint8_t lastTier = 0;
+            uint8_t tier = (item.rssi >= -65) ? 1 : (item.rssi >= -80) ? 2 : 3;
+            if (tier != lastTier) {
+                lastTier = tier;
+                if (tier == 1) {
+                    neopixelWrite(PIN_STATUS_LED, 0, 30, 15); // Emerald cyan (Strong)
+                } else if (tier == 2) {
+                    neopixelWrite(PIN_STATUS_LED, 25, 15, 0); // Amber (Fair)
+                } else {
+                    neopixelWrite(PIN_STATUS_LED, 35, 2, 25); // Neon pink (Fringe)
+                }
             }
         }
     }

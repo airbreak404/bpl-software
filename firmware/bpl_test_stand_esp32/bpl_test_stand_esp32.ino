@@ -59,7 +59,7 @@
 // ----------------- Operation Mode Configuration ------------------
 // Set to true to test the two boards wirelessly on your desk without sensors.
 // Set to false when connecting to the real ADS1256 load cell ADC & shared GND.
-#define BENCH_SIMULATION_MODE true
+#define BENCH_SIMULATION_MODE false
 
 // Automatically zero out resting test stand weight at boot (live mode only)
 #define AUTO_TARE_ON_BOOT true
@@ -116,7 +116,8 @@ File logFile;
 bool sdCardActive = false;
 
 // Calibration scale factor: Raw 24-bit ADC counts to pounds of force (lbf)
-float calibration_counts_per_lbf = 33500.0;
+// Negative sign matches load cell compression polarity (push = positive thrust)
+float calibration_counts_per_lbf = -5814.5;
 float zero_tare_offset = 0.0;
 
 // Structured sensor packet matching the ground station receiver & web dashboard
@@ -224,11 +225,15 @@ static bool adsInit() {
 
     adsCommand(ADS_CMD_RESET);
     delay(50);
+    (void)adsWaitDRDY(50);
     adsCommand(ADS_CMD_SDATAC); // Stop continuous stream so we can read on demand
 
     const uint8_t cfg[4] = {ADS_STATUS_VALUE, ADS_MUX_VALUE, ADS_ADCON_VALUE, ADS_DRATE_VALUE};
     adsWriteRegs(ADS_REG_STATUS, cfg, 4);
-    delay(5);
+    if (!adsWaitDRDY(200)) {
+        Serial.println("[!] ADS1256 did not complete register config auto-cal.");
+        return false;
+    }
 
     // Confirm chip ID == 3 and data rate register stuck
     uint8_t status = adsReadReg(ADS_REG_STATUS);
@@ -520,10 +525,11 @@ void setup() {
         Serial.println("[!] MicroSD Card Not Detected — streaming over wireless only.");
     }
 
-    // 4. Initialize Wi-Fi in Station Mode & Long-Range ESP-NOW
+    // 4. Initialize Wi-Fi in Station Mode & Long-Range ESP-NOW (Channel 1)
     WiFi.mode(WIFI_STA);
     WiFi.disconnect();
     esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N | WIFI_PROTOCOL_LR);
+    esp_wifi_set_channel(1, WIFI_SECOND_CHAN_NONE);
 
     Serial.print("[✓] Stand Transmitter MAC Address: ");
     Serial.println(WiFi.macAddress());
@@ -538,7 +544,7 @@ void setup() {
     // Register broadcast peer so ANY ground receiver board catches packets
     esp_now_peer_info_t peerInfo = {};
     memcpy(peerInfo.peer_addr, broadcastAddress, 6);
-    peerInfo.channel = 0;
+    peerInfo.channel = 1;
     peerInfo.encrypt = false;
 
     if (esp_now_add_peer(&peerInfo) == ESP_OK) {
@@ -563,6 +569,7 @@ void setup() {
 }
 
 void loop() {
+    static bool wasFiring = false;
     SensorPacket pkt;
     if (xQueueReceive(txQueue, &pkt, pdMS_TO_TICKS(200)) == pdTRUE) {
         // 1. Send wirelessly over ESP-NOW to ground receiver board
@@ -570,12 +577,17 @@ void loop() {
 
         // 2. Status LED feedback (visible from behind safety perimeter)
         if (sensorFault) {
+            wasFiring = false;
             static bool faultBlink = false;
             faultBlink = !faultBlink;
             neopixelWrite(PIN_STATUS_LED, faultBlink ? 35 : 0, 0, 0); // Red fault flash
         } else if (pkt.thrust_lbf > 2.0f) {
-            neopixelWrite(PIN_STATUS_LED, 40, 2, 25); // Vibrant neon pink on active firing
+            if (!wasFiring) {
+                neopixelWrite(PIN_STATUS_LED, 40, 2, 25); // Vibrant neon pink on active firing
+                wasFiring = true;
+            }
         } else {
+            wasFiring = false;
             static uint8_t pulseCounter = 0;
             pulseCounter++;
 #if BENCH_SIMULATION_MODE
@@ -605,6 +617,7 @@ void loop() {
         }
     } else {
         // No sample arrived in 200 ms -> flash red fault LED
+        wasFiring = false;
         static bool stallBlink = false;
         stallBlink = !stallBlink;
         neopixelWrite(PIN_STATUS_LED, stallBlink ? 35 : 0, 0, 0);

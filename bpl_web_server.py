@@ -26,6 +26,9 @@ import time
 import json
 import glob
 import threading
+import subprocess
+from collections import deque
+from datetime import datetime
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 import serial
 import serial.tools.list_ports
@@ -42,6 +45,8 @@ all_time_peak_thrust = 0.0
 all_time_max_nozzle = 72.0
 burn_count = 0
 is_burning = False
+pre_burn_buffer = deque(maxlen=400)  # 2s @ 200 Hz for processor.py baseline tare
+burn_csv_rows = []
 burn_start_time = None
 current_burn_impulse_ns = 0.0
 last_burn_impulse_ns = 0.0
@@ -146,8 +151,6 @@ def find_serial_port():
             desc = (p.description or "").lower()
             if any(term in desc for term in ["espressif", "ch34", "cp210", "ftdi", "uart", "usbmodem", "usb serial"]):
                 return p.device
-        if ports:
-            return ports[0].device
     except Exception:
         pass
     return None
@@ -166,6 +169,35 @@ def broadcast_packet(packet):
             except Exception:
                 to_remove.add(client)
         connected_clients.difference_update(to_remove)
+
+
+def _save_and_process_burn(rows):
+    """Write completed burn CSV to data/ and run processor.py to generate graphs."""
+    base_dir = os.path.dirname(os.path.abspath(__file__))
+    data_dir = os.path.join(base_dir, "data")
+    os.makedirs(data_dir, exist_ok=True)
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    csv_path = os.path.join(data_dir, f"telemetry_{ts}.csv")
+    with open(csv_path, "w", encoding="utf-8") as f:
+        f.write("timestamp_ms,thrust_lbf,temp_casing_f,temp_nozzle_f,temp_ambient_f,rssi_dbm\n")
+        for r in rows:
+            f.write(r + "\n")
+    print(f"[✓] Saved burn telemetry ({len(rows)} rows) -> {csv_path}")
+
+    venv_py = os.path.expanduser("~/venv/bin/python3")
+    py_exec = venv_py if os.path.exists(venv_py) else sys.executable
+    proc_script = os.path.join(base_dir, "processor.py")
+    try:
+        res = subprocess.run([py_exec, proc_script, csv_path], capture_output=True, text=True, timeout=60)
+        if res.returncode == 0:
+            print(f"[✓] Post-launch graphs generated for {os.path.basename(csv_path)}")
+            png_path = os.path.join(base_dir, "reports", f"telemetry_{ts}_report.png")
+            if sys.platform == "darwin" and os.path.exists(png_path):
+                subprocess.Popen(["open", png_path])
+        else:
+            print(f"[!] processor.py failed ({res.returncode}): {res.stderr.strip()}")
+    except Exception as e:
+        print(f"[!] Error running processor.py: {e}")
 
 
 def serial_reader_thread():
@@ -194,9 +226,21 @@ def serial_reader_thread():
             active_serial_port = port
             print(f"\033[38;5;48m[✓] Connected to ESP32 Receiver on {port} (115200 baud)\033[0m")
 
+            base_dir = os.path.dirname(os.path.abspath(__file__))
+            data_dir = os.path.join(base_dir, "data")
+            os.makedirs(data_dir, exist_ok=True)
+            session_path = os.path.join(data_dir, f"session_{datetime.now().strftime('%Y%m%d_%H%M%S')}.csv")
+            session_file = open(session_path, "w", encoding="utf-8")
+            session_file.write("timestamp_ms,thrust_lbf,temp_casing_f,temp_nozzle_f,temp_ambient_f,rssi_dbm\n")
+            session_flush_count = 0
+            print(f"[✓] Continuous session log -> {session_path}")
+
             while True:
                 raw = ser.readline()
                 if not raw:
+                    # Check if macOS/Linux USB device vanished while waiting
+                    if port.startswith("/dev/") and not os.path.exists(port):
+                        raise OSError(f"Serial device {port} disconnected")
                     # Serial read timed out (no RF packet received over air), but USB is still plugged in
                     continue
 
@@ -207,11 +251,18 @@ def serial_reader_thread():
 
                 try:
                     t_ms = int(parts[0])
-                    thrust = max(0.0, float(parts[1]))
+                    raw_thrust = float(parts[1])
+                    thrust = abs(raw_thrust)
                     t_casing = float(parts[2]) if len(parts) > 2 else 72.0
                     t_nozzle = float(parts[3]) if len(parts) > 3 else 72.0
                     t_ambient = float(parts[4]) if len(parts) > 4 else 72.0
                     rssi = int(parts[5]) if len(parts) >= 6 else -26
+
+                    session_file.write(f"{t_ms},{raw_thrust:.2f},{t_casing:.1f},{t_nozzle:.1f},{t_ambient:.1f},{rssi}\n")
+                    session_flush_count += 1
+                    if session_flush_count >= 50:
+                        session_file.flush()
+                        session_flush_count = 0
 
                     now = time.time()
                     if last_packet_arrival_time is not None:
@@ -223,6 +274,8 @@ def serial_reader_thread():
                     last_hardware_packet_time = now
 
                     # Authoritative Server-Side Burn State Machine & Numerical Integration
+                    csv_row_str = f"{t_ms},{thrust:.2f},{t_casing:.1f},{t_nozzle:.1f},{t_ambient:.1f},{rssi}"
+                    completed_burn_rows = None
                     with state_lock:
                         if thrust > all_time_peak_thrust:
                             all_time_peak_thrust = thrust
@@ -234,6 +287,9 @@ def serial_reader_thread():
                                 is_burning = True
                                 burn_start_time = now
                                 current_burn_impulse_ns = 0.0
+                                burn_csv_rows.clear()
+                                burn_csv_rows.extend(pre_burn_buffer)
+                            burn_csv_rows.append(csv_row_str)
 
                             dt_int = 0.005
                             if last_thrust_sample_time is not None:
@@ -247,16 +303,23 @@ def serial_reader_thread():
                             display_impulse = current_burn_impulse_ns
                             display_duration = current_burn_duration_s
                         else:
+                            pre_burn_buffer.append(csv_row_str)
                             if is_burning:
                                 is_burning = False
                                 burn_count += 1
                                 last_burn_impulse_ns = current_burn_impulse_ns
                                 last_burn_duration_s = current_burn_duration_s
+                                if current_burn_duration_s >= 0.2 and burn_csv_rows:
+                                    completed_burn_rows = list(burn_csv_rows)
+                                burn_csv_rows.clear()
 
                             display_impulse = last_burn_impulse_ns
                             display_duration = last_burn_duration_s
 
                         last_thrust_sample_time = now
+
+                    if completed_burn_rows is not None:
+                        threading.Thread(target=_save_and_process_burn, args=(completed_burn_rows,), daemon=True).start()
 
                     # Packet loss estimation based on 5ms expected 200 Hz delta
                     if last_hw_timestamp_ms is not None:

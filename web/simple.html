@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BPL Live Telemetry (Simple View)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0d1117;
+      color: #e6edf3;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace;
+      padding: 20px;
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid #30363d;
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    h1 { font-size: 18px; font-weight: 700; }
+    .sub { font-size: 12px; color: #8b949e; margin-top: 2px; }
+    .actions { display: flex; gap: 8px; }
+    button, a.btn {
+      background: #21262d;
+      color: #e6edf3;
+      border: 1px solid #30363d;
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 12px;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    button:hover, a.btn:hover { background: #30363d; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .card {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 12px 14px;
+    }
+    .lbl { font-size: 11px; color: #8b949e; text-transform: uppercase; letter-spacing: 0.5px; }
+    .val { font-size: 24px; font-weight: 700; margin-top: 6px; font-variant-numeric: tabular-nums; }
+    .meta { font-size: 12px; color: #8b949e; margin-top: 4px; }
+    .ok { color: #3fb950; }
+    .warn { color: #d29922; }
+    .bad { color: #f85149; }
+    .firing { color: #ff5599; }
+    .plot-wrap {
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 12px 14px;
+      margin-bottom: 16px;
+    }
+    canvas { width: 100%; height: 220px; display: block; margin-top: 8px; }
+    .warn-box {
+      background: #1f1a0d;
+      border: 1px solid #6e5314;
+      color: #e3b341;
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 12px;
+      margin-bottom: 16px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>BPL Static Test Stand — Bare-Bones Live Data</h1>
+      <div class="sub">Direct hardware values only (no estimated pressure or range math)</div>
+    </div>
+    <div class="actions">
+      <button onclick="resetPeaks()">Reset Peak</button>
+      <button onclick="exportCsv()">Export CSV</button>
+      <a class="btn" href="/">Full HUD</a>
+    </div>
+  </header>
+
+  <div class="warn-box">
+    Thermocouples are not wired — do not use screen temperature to judge stand cooldown.
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="lbl">Receiver USB</div>
+      <div class="val" id="rxStatus">CONNECTING...</div>
+      <div class="meta" id="rxPort">—</div>
+    </div>
+    <div class="card">
+      <div class="lbl">Stand Wireless RF</div>
+      <div class="val" id="rfStatus">WAITING</div>
+      <div class="meta" id="rfMeta">—</div>
+    </div>
+    <div class="card">
+      <div class="lbl">Live Thrust</div>
+      <div class="val" id="thrustVal">0.00 lbf</div>
+      <div class="meta" id="thrustMeta">0.0 N</div>
+    </div>
+    <div class="card">
+      <div class="lbl">Peak Thrust</div>
+      <div class="val" id="peakVal">0.0 lbf</div>
+      <div class="meta" id="burnMeta">Burns: 0 | Impulse: 0.0 N·s (0.00 s)</div>
+    </div>
+  </div>
+
+  <div class="plot-wrap">
+    <div style="display:flex; justify-content:space-between; font-size:12px; color:#8b949e;">
+      <span>Thrust Trace (last 10 s @ 25 Hz display)</span>
+      <span id="pktStats">Packets: 0 | Lost: 0 | Rate: — Hz</span>
+    </div>
+    <canvas id="trace" width="900" height="220"></canvas>
+  </div>
+
+  <script>
+    const MAX_PTS = 250;
+    const series = new Array(MAX_PTS).fill(0);
+    const flightLog = [];
+    let resetClicked = false;
+    let peakSeen = 0;
+
+    function resetPeaks() {
+      resetClicked = true;
+      peakSeen = 0;
+      document.getElementById('peakVal').textContent = '0.0 lbf';
+    }
+
+    function drawPlot() {
+      const c = document.getElementById('trace');
+      const ctx = c.getContext('2d');
+      const w = c.width, h = c.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const maxY = Math.max(130, ...series) * 1.15;
+
+      ctx.strokeStyle = '#21262d';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = 10 + (h - 25) * (i / 4);
+        ctx.beginPath(); ctx.moveTo(45, y); ctx.lineTo(w - 10, y); ctx.stroke();
+        const label = ((1 - i / 4) * maxY).toFixed(0);
+        ctx.fillStyle = '#8b949e';
+        ctx.font = '11px monospace';
+        ctx.fillText(label + ' lb', 4, y + 4);
+      }
+
+      ctx.strokeStyle = '#ff5599';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < series.length; i++) {
+        const x = 45 + ((w - 55) * i) / (series.length - 1);
+        const y = 10 + (h - 25) * (1 - Math.max(0, series[i]) / maxY);
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+
+    function updateUI(d) {
+      const rxEl = document.getElementById('rxStatus');
+      const rxPortEl = document.getElementById('rxPort');
+      if (d.receiver_connected) {
+        rxEl.textContent = 'CONNECTED';
+        rxEl.className = 'val ok';
+        rxPortEl.textContent = d.receiver_port || 'USB Serial';
+      } else {
+        rxEl.textContent = 'DISCONNECTED';
+        rxEl.className = 'val bad';
+        rxPortEl.textContent = 'Plug in Ground Receiver USB';
+      }
+
+      const rfEl = document.getElementById('rfStatus');
+      const rfMetaEl = document.getElementById('rfMeta');
+      if (d.receiver_connected && d.stand_online) {
+        rfEl.textContent = `${d.rssi} dBm`;
+        rfEl.className = 'val ok';
+        rfMetaEl.textContent = `200 Hz active (${d.stream_hz.toFixed(1)} Hz)`;
+      } else if (d.receiver_connected) {
+        rfEl.textContent = 'NO RF';
+        rfEl.className = 'val warn';
+        rfMetaEl.textContent = d.last_rf_age_s < 900 ? `Last packet ${d.last_rf_age_s}s ago` : 'Waiting for stand power';
+      } else {
+        rfEl.textContent = 'OFFLINE';
+        rfEl.className = 'val bad';
+        rfMetaEl.textContent = 'No USB receiver';
+      }
+
+      const tEl = document.getElementById('thrustVal');
+      const tVal = Number(d.thrust || 0);
+      tEl.textContent = `${tVal.toFixed(2)} lbf`;
+      tEl.className = (d.stand_online && tVal > 2.0) ? 'val firing' : 'val';
+      document.getElementById('thrustMeta').textContent = `${Number(d.thrust_n || 0).toFixed(1)} N` + (d.burn_active ? ' — FIRING' : '');
+
+      const srvPeak = Number(d.peak_thrust || 0);
+      if (tVal > peakSeen) peakSeen = tVal;
+      else if (peakSeen === 0 && srvPeak > 0 && !resetClicked) peakSeen = srvPeak;
+      document.getElementById('peakVal').textContent = `${peakSeen.toFixed(1)} lbf`;
+      document.getElementById('burnMeta').textContent =
+        `Burns: ${d.burn_count || 0} | Impulse: ${Number(d.total_impulse_ns || 0).toFixed(1)} N·s (${Number(d.burn_duration_s || 0).toFixed(2)} s)`;
+
+      if (d.hardware_active) {
+        document.getElementById('pktStats').textContent =
+          `Packets: ${d.packets_rx} | Lost: ${d.packets_lost} (${Number(d.packet_drop_rate || 0).toFixed(2)}%) | Rate: ${Number(d.stream_hz || 0).toFixed(1)} Hz`;
+        series.push(tVal);
+        series.shift();
+        flightLog.push(d);
+        if (flightLog.length > 20000) flightLog.shift();
+      } else {
+        document.getElementById('pktStats').textContent = 'Waiting for live stand packets...';
+      }
+
+      drawPlot();
+    }
+
+    function exportCsv() {
+      if (!flightLog.length) {
+        alert('No live stand packets captured yet.');
+        return;
+      }
+      let csv = 'timestamp_ms,thrust_lbf,rssi_dbm\n';
+      for (const r of flightLog) {
+        csv += `${r.timestamp_ms},${Number(r.thrust).toFixed(2)},${r.rssi}\n`;
+      }
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+      a.download = `bpl_live_${Date.now()}.csv`;
+      a.click();
+    }
+
+    drawPlot();
+    const es = new EventSource('/api/stream');
+    es.onmessage = (ev) => {
+      try { updateUI(JSON.parse(ev.data)); } catch (e) {}
+    };
+    es.onerror = () => {
+      const rxEl = document.getElementById('rxStatus');
+      rxEl.textContent = 'SERVER RETRY';
+      rxEl.className = 'val warn';
+    };
+  </script>
+</body>
+</html>
